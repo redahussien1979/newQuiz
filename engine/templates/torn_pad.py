@@ -423,6 +423,7 @@ def _tight(im):
     return im.crop(_ink(im))
 
 
+@lru_cache(4096)
 def _ar_adv(txt, size, font, weight="Bold"):
     """The advance width of an Arabic text as text._ar_line draws it."""
     return _ar_line(txt, size, INK, font, weight).width - 2 * _AR_PAD
@@ -478,14 +479,15 @@ class _Sheet:
     GAPS = dict(kick=44, word=40, ar=66, ex=50)  # the space under each element (ink to ink)
 
     def __init__(self, video, k, it):
-        self.v, self.k = video, k
+        """Only reads the word; TornPad then picks ONE word / meaning / sentence size for every sheet of the video
+        (`layout` per size, `finish` + `_time` once they are chosen)."""
+        self.v, self.k, self.it = video, k, it
         self.col = video.colour(k)
         self.seed = 11 + k
-        self._lay_out(it)
-        self._time(it)
+        self._read(it)
 
     # -------------------------------------------------------- layout
-    def _lay_out(self, it):
+    def _read(self, it):
         v = self.v
         text = str(it.get("ex") or "")
         toks = spoken(text).split()
@@ -504,46 +506,31 @@ class _Sheet:
             span = find_phrase({"words": toks}, it["en"]) if toks else None
             self.hit = set(range(span[0], span[1] + 1)) if span else set()
         self.kick = v.kicker_img(self.k, _tone(self.col, 0.62))
-        self.ar = v.ar_lines(it["ar"])
-        ex_ar = it.get("ex_ar") or ""
-        room = SHEET_H - 190
-        # the biggest sizes that fit the sheet AND set the text cleanly (no lone last word, spaces at most ~2x); a
-        # sentence that cannot be set cleanly at any size takes the least flawed layout that fits
-        combos = ((1.0, 1.0), (1.0, 0.96), (1.0, 0.92), (1.0, 0.88), (1.0, 0.84), (0.9, 0.84), (0.9, 0.8),
-                  (0.8, 0.74), (0.72, 0.66), (0.66, 0.6))
-        fits = []
-        for wk, sc in combos:
-            self._word_layout(it["en"], wk)
-            self._sentence_layout(sc, ex_ar)
-            heights = self._heights()
-            total = sum(h for _, h in heights) + sum(self.GAPS[n] for n, _ in heights[:-1])
-            if total <= room:
-                if not self.flaw:
-                    break
-                fits.append((self.flaw + 4 * (1 - sc), wk, sc))
-        else:
-            if fits:
-                _, wk, sc = min(fits)
-                self._word_layout(it["en"], wk)
-                self._sentence_layout(sc, ex_ar)
-                heights = self._heights()
-                total = sum(h for _, h in heights) + sum(self.GAPS[n] for n, _ in heights[:-1])
-        mid = _sheet_mid(self.col, self.seed)
-        y = mid - total / 2
+
+    ROOM = SHEET_H - 190  # the most the block may take (the torn edges keep their air)
+
+    def layout(self, word_size, ar_size, sc):
+        """Lay the sheet out at the video's sizes: (block height, flaw)."""
+        self.ar = self.v.ar_lines(self.it["ar"], ar_size)
+        self._word_layout(self.it["en"], word_size)
+        self._sentence_layout(sc, self.it.get("ex_ar") or "")
+        self._hts = self._heights()
+        self.total = sum(h for _, h in self._hts) + sum(self.GAPS[n] for n, _ in self._hts[:-1])
+        return self.total, self.flaw
+
+    def finish(self):
+        """Place everything (the block centred on the green paper) and time the sheet."""
+        y = _sheet_mid(self.col, self.seed) - self.total / 2
         self.top = {}
-        for name, h in heights:
+        for name, h in self._hts:
             self.top[name] = y
             y += h + self.GAPS.get(name, 0)
         self._place_all()
+        self._time(self.it)
 
-    def _word_layout(self, word, k):
+    def _word_layout(self, word, size):
         v = self.v
-        size = int(146 * k)
-        while True:
-            f = get_font(size, "Bold", v.word_font)
-            if f.getlength(word) <= TEXT_W - 80 or size <= 60:
-                break
-            size -= 4
+        f = get_font(int(size), "Bold", v.word_font)
         self.wf = f
         self.letters = [(ch, f.getlength(word[:i])) for i, ch in enumerate(word)]
         self.word_w = f.getlength(word)
@@ -575,7 +562,7 @@ class _Sheet:
         font = lambda i: self.sfb if i in self.hit else self.sf  # noqa: E731
         ew = [font(i).getlength(t) for i, t in enumerate(toks)]
         esp = self.sf.getlength(" ")
-        afs = int(round(46 * sc))
+        afs = int(round(50 * sc))  # Arabic letters look smaller than Latin at one size: 50 sits with the English 48
         self.afs = afs
         self.ar_col = _tone(self.col, 0.72)
         aw = [_ar_adv(w, afs, v.ar_font) for w in ex_ar.split()]
@@ -600,9 +587,31 @@ class _Sheet:
             best = best[1:] if best else (TEXT_W, [(0, len(ew))], [(0, len(aw))])
         B, le, la = best
         self.B = B
+        self.Ba = B  # the translation's width: the English one when they share it cleanly
+        lw = lambda ls, ws, sp, j: sum(ws[ls[j][0]:ls[j][1]]) + sp * (ls[j][1] - ls[j][0] - 1)  # noqa: E731
+        if len(la) > 1 and aw and (_widow(la) or lw(la, aw, asp, -1) < 0.45 * B):
+            # the shared width would leave the translation a stub: one centred line if it fits, else balanced lines
+            # justified to a width of its own
+            if sum(aw) + asp * (len(aw) - 1) <= TEXT_W:
+                la = [(0, len(aw))]
+            else:
+                own = None
+                for Ba in range(int(max(aw)), TEXT_W + 1, 6):
+                    l2, c2 = _breaks(aw, asp, Ba)
+                    if l2 is None or _widow(l2) or lw(l2, aw, asp, -1) < 0.45 * Ba:
+                        continue
+                    c2 += 0.1 * len(l2)
+                    if own is None or c2 < own[0]:
+                        own = (c2, Ba, l2)
+                if own:
+                    _, self.Ba, la = own
         stretch = max([(B - sum(ew[a:b]) - esp * (b - a - 1)) / ((b - a - 1) * esp)
                        for a, b in le[:-1] if b - a > 1] + [0.0])
-        self.flaw = 3.0 * (_widow(le) + _widow(la)) + max(0.0, stretch - 1.15) ** 2
+        # flaws a reader sees: a lone last word, a short last-line stub ("is over."), spaces stretched past ~2x
+        stub = lambda ls, ws, sp, k: k if len(ls) > 1 and sum(ws[ls[-1][0]:ls[-1][1]]) + sp * (  # noqa: E731
+            ls[-1][1] - ls[-1][0] - 1) < 0.45 * B else 0.0
+        self.flaw = 3.0 * (_widow(le) + _widow(la)) + max(0.0, stretch - 1.15) ** 2 \
+            + stub(le, ew, esp, 1.5) + (stub(la, aw, asp, 0.8) if self.Ba == B else 0.0)
         self.elines = [[(i, toks[i], ew[i]) for i in range(a, b)] for a, b in le]
         self.esp = esp
         words = ex_ar.split()
@@ -630,7 +639,7 @@ class _Sheet:
     def _ar_sentence(self):
         """The translation's line images (justified to B, the last centred), ink-exact: a justified line whose ink
         comes out a few pixels off B is justified again to the corrected width."""
-        v, B = self.v, self.B
+        v, B = self.v, self.Ba
         n = len(self.alines_txt)
         self.alines = []
         pitch = int(round(self.afs * 1.6))
@@ -688,6 +697,7 @@ class _Sheet:
                     x += w + g
                 base += self.lh
         # the translation: justified lines by their ink right edge (= R), the last centred
+        R = cx + self.Ba / 2
         if self.alines_txt:
             y0 = self.top["exar"] - self.a_top
             self.alines_xy = []
@@ -976,6 +986,7 @@ class TornPad:
         e_q = parse_lines(str(e.get("question") or "").replace("{count}", cnt), ["white"])
         e_cta = _clean(e.get("cta")).replace("{count}", cnt)
         self.sheets = [_Sheet(self, k, it) for k, it in enumerate(self.items)]
+        self._common_sizes()
         if e_intro or e_q or e_cta:
             self.sheets.append(_EndSheet(self, n, e_intro, e_q, e_cta))
         self.starts, t = [], 0.0
@@ -989,6 +1000,44 @@ class TornPad:
         self.silences = []
         self._head = self._header()
         self._hand = self._handle()
+
+    # ------------------------------------------------------------ sizes
+    def _common_sizes(self):
+        """ONE size per element for the whole video — the English word, the Arabic meaning, the sentence (+ its
+        Arabic) — so no sheet looks bigger or smaller than the next: the word / meaning at the largest size every
+        sheet can take; the sentence scale = the best trade between the flaws of all sheets (a lone last word,
+        spaces stretched past ~2x) and the size, among the scales at which every sheet fits."""
+        word = 146
+        for it in self.items:
+            while word > 60 and get_font(word, "Bold", self.word_font).getlength(it["en"]) > TEXT_W - 80:
+                word -= 2
+        fits = [f for f in (self.ar_fit(it["ar"]) for it in self.items) if f]
+        ar = min(fits) if fits else 58
+        combos = ((1.0, 1.0), (1.0, 0.96), (1.0, 0.92), (1.0, 0.88), (1.0, 0.84), (0.9, 0.84), (0.9, 0.8),
+                  (0.8, 0.74), (0.72, 0.66), (0.66, 0.6))
+        best = None
+        for wk, sc in combos:
+            flaw, ok = 0.0, True
+            for sh in self.sheets:
+                total, f = sh.layout(int(word * wk), int(ar * min(1.0, wk + 0.1)), sc)
+                if total > _Sheet.ROOM:
+                    ok = False
+                    break
+                flaw += f
+            if not ok:
+                continue
+            if flaw == 0:
+                best = (0, wk, sc) if best is None or (6 * (1 - sc) * len(self.sheets)) < best[0] else best
+                break
+            # a slightly loose line on one sheet costs less than smaller text on every sheet; a lone last word
+            # (flaw 3) never wins
+            cost = flaw + 6 * (1 - sc) * len(self.sheets)
+            if best is None or cost < best[0]:
+                best = (cost, wk, sc)
+        _, wk, sc = best or (0, *combos[-1])
+        for sh in self.sheets:
+            sh.layout(int(word * wk), int(ar * min(1.0, wk + 0.1)), sc)
+            sh.finish()
 
     # ------------------------------------------------------------ text helpers
     def colour(self, k):
@@ -1025,19 +1074,28 @@ class TornPad:
                 x -= gap
         return _tight(out)
 
-    def ar_lines(self, means):
-        """The meanings at the biggest size that fits one line; else one meaning per line (or a long one on balanced
-        lines), all centred."""
+    def ar_fit(self, means):
+        """The biggest meaning size (88 down to 52) at which the meanings fit one line, or None."""
         for size in range(88, 50, -2):
+            if self.ar_line(means, size, INK).width <= TEXT_W:
+                return size
+        return None
+
+    def ar_lines(self, means, size=None):
+        """The meanings on one line at `size` (the video's size) when they fit; else one meaning per line (or a long
+        one on balanced lines), all centred."""
+        size = size or self.ar_fit(means)
+        if size:
             im = self.ar_line(means, size, INK)
             if im.width <= TEXT_W:
                 return [im]
+        size = min(size or 58, 58)
         if len(means) > 1:
-            return [self.ar_line([m], 58, INK) for m in means]
+            return [self.ar_line([m], size, INK) for m in means]
         words = means[0].split()
-        widths = [_ar_adv(w, 60, self.ar_font, "Black") for w in words]
-        lines, _ = _breaks(widths, _ar_space(60, self.ar_font, "Black"), TEXT_W, last_min=0.8)
-        return [self.ar_line(" ".join(words[a:b]), 60, INK) for a, b in lines or [(0, len(words))]]
+        widths = [_ar_adv(w, size, self.ar_font, "Black") for w in words]
+        lines, _ = _breaks(widths, _ar_space(size, self.ar_font, "Black"), TEXT_W, last_min=0.8)
+        return [self.ar_line(" ".join(words[a:b]), size, INK) for a, b in lines or [(0, len(words))]]
 
     def kicker_img(self, k, col):
         """(WORD 01 / 05 as a tight letter-spaced image, the height of the text + dashes) — None on the ending."""

@@ -185,7 +185,13 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   word / short stub penalised, `_widow`); every line but the last justified to B by its ink edges (English by its
   spaces; Arabic = `text._ar_justified` with kashidas, re-justified once so its ink is exactly B), the last centred;
   Arabic on a fixed baseline (`text._ar_line`, now with an optional `weight`; meanings + red bars on one baseline);
-  sizes step down (`combos`) until it fits AND `flaw` = 0 (no widow, spaces <= ~2.15x), else the least flawed fit.
+  ONE size per element for the whole video (`TornPad._common_sizes`; the user saw sizes jump between slides): word =
+  the largest every word fits, meaning = the smallest one-line fit (`ar_fit`), sentence scale (`combos`, Arabic
+  sentence = 50/48 of the English) = least `flaw` summed over sheets + 6 x (1 - scale) x sheets, among the scales where
+  every sheet fits (`_Sheet.layout` → (height, flaw), then `finish` + `_time`). `flaw` = lone last word (3 each),
+  short last-line stub (< 45 % of B: English 1.5, Arabic 0.8), spaces past ~2.15x. A translation that would end in a
+  stub at the English width B: one centred line if it fits TEXT_W, else balanced lines justified to its own width
+  `Ba`.
   Pen oval sized to clear the word's corners. Brand under the pad `tornpad.brand_mark` (`BRANDS`: handle only =
   default, since Facebook / Reels already show the page logo / logo + handle / none). `tornpad.words` = `English | Arabic meaning(s, " / ") | English sentence | Arabic sentence`
   (`parse_words`: Arabic before the sentence = meanings, after = translation). Two voices: `voice1` / `voice2` (empty
