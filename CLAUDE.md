@@ -343,6 +343,10 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   Without RAQM a font with no joined presentation forms (Aref Ruqaa, Baloo, Marhey, Readex Pro, Reem Kufi) would show
   separate letters: `core._basic_font` draws its Arabic with the nearest font that has them (`_BASIC_SUBS`). Test the
   fallback with env `VS_FORCE_BASIC=1`.
+- Start-up on the user's PC: app.py adds localhost / 127.0.0.1 to `NO_PROXY` before importing gradio and
+  `_patient_url_ok()` replaces gradio's `networking.url_ok` (3 s HEAD through the system proxy, gives up on the first
+  timeout) with a proxy-free check that waits up to 60 s — without it the app stopped with "When localhost is not
+  accessible, a shareable link must be created" (a proxy / VPN, or the ~6 MB page answering slowly on Windows).
 - Start-up speed: never fill fields with `demo.load` — `build_ui` gives them the example project at build time
   (`app.preset`); the old 6 load events froze the browser ~1 min. `run_windows.bat` runs pip only when
   `requirements.txt` differs from `.venv/installed-requirements.txt`.

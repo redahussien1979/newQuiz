@@ -14,7 +14,14 @@ import threading
 import time
 import zipfile
 
-import gradio as gr
+# The app talks to itself on this computer: never through a proxy / VPN (Gradio checks http://127.0.0.1 at start-up and
+# stopped with "When localhost is not accessible …" when a system proxy caught that request).
+_local = ["localhost", "127.0.0.1", "0.0.0.0", "::1"]
+for _k in ("NO_PROXY", "no_proxy"):
+    _have = [h.strip() for h in os.environ.get(_k, "").split(",") if h.strip()]
+    os.environ[_k] = ",".join(_have + [h for h in _local if h not in _have])
+
+import gradio as gr  # noqa: E402
 
 from engine.audio import INTRO_SOUNDS, MOODS, TICK_SOUNDS, sound_demo
 from engine.core import COLOR_NAMES, THEME_NAMES, RenderStopped, check_stop, set_stop_check
@@ -4604,7 +4611,33 @@ def rescue_old_work():
         print(f"Moved {len(done)} saved item(s) from the app folder to {DATA_DIR}")
 
 
+def _patient_url_ok():
+    """Gradio's start-up check asks the app's own page once with a 3 s timeout (through the system proxy) and gives up
+    on the first timeout — on a busy Windows PC the big page can take longer, and the app then refused to start. The
+    same check, never through a proxy, with up to a minute for the page to answer."""
+    try:
+        import httpx
+        from gradio import networking
+    except Exception:
+        return
+
+    def url_ok(url):
+        end = time.time() + 60
+        while time.time() < end:
+            try:
+                r = httpx.head(url, timeout=20, verify=False, trust_env=False)
+                if r.status_code in (200, 401, 301, 302, 303, 307, 308):
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.5)
+        return False
+    if hasattr(networking, "url_ok"):
+        networking.url_ok = url_ok
+
+
 if __name__ == "__main__":
+    _patient_url_ok()
     rescue_old_work()
     print(f"Your projects and videos are saved in: {DATA_DIR}")
     build_ui().queue().launch(inbrowser=True, **launch_kwargs())
