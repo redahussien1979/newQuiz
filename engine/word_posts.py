@@ -25,7 +25,10 @@ AMIRI = _font("Amiri", "Amiri-Bold.ttf")
 STYLES = [("Highlighter", "highlighter"), ("Brush strokes", "brush"), ("Swoosh", "swoosh"), ("Washi tape", "tape"),
           ("Soft highlight", "soft"), ("Pencil", "pencil"), ("Document", "document"),
           ("Sky cards", "skycards"), ("Swiss", "swiss"), ("Chat", "chat"),
-          ("Torn paper", "torn"), ("Clouds", "clouds")]
+          ("Torn paper", "torn"), ("Clouds", "clouds"),
+          ("Colour match · Pastel", "cm_pastel"), ("Colour match · Watercolour", "cm_watercolour"),
+          ("Colour match · Crayon", "cm_crayon"), ("Colour match · Paper tape", "cm_tape"),
+          ("Colour match · Ink wash", "cm_inkwash")]
 # more designs, kept for later (post() draws them too)
 MORE_STYLES = [("Cards", "cards"), ("Flashcard grid", "grid"), ("Table", "table"), ("Notebook", "notebook"),
                ("Minimal", "minimal"), ("Chalkboard", "chalk"), ("Poster", "poster"), ("Glass", "glass"),
@@ -1985,7 +1988,7 @@ def _poster(page, handle, n, of, L):
     en_font, en_weight, en_col, en_size, en_glow = L["en"]
     ar_font, ar_weight, ar_col, ar_size, ar_glow, bar = L["ar"]
     avail_w = S - 200
-    hl = _OPT.get("hl") or "glow"
+    hl = "glow" if L.get("mark") else _OPT.get("hl") or "glow"  # a design with its own mark ignores the menu
     accent = L.get("accent", en_col)
     if hl == "pill":  # a solid label: the word in white on the colour
         en_col = (255, 255, 255)
@@ -2013,11 +2016,12 @@ def _poster(page, handle, n, of, L):
         return word, S / 2 - line_w / 2, top
 
     def make_ar(w, k):
-        return _ar_img(w, ar_size * k, ar_col, ar_font, ar_weight, bar, max_w=avail_w * 0.94)
+        col = L["ar_col"](w) if L.get("ar_col") else ar_col  # Colour match: the Arabic in its word's colour
+        return _ar_img(w, ar_size * k, col, ar_font, ar_weight, bar, max_w=avail_w * 0.94)
 
     under = L.get("handle_at") == "under" and handle
     room1 -= 50 if under else 0
-    gap_in, gap_out, px, py = 12, 58, 22, 9  # px / py = the glow's padding around the letters
+    gap_in, gap_out, px, py = L.get("gaps", (12, 58, 22, 9))  # px / py = the glow's padding around the letters
     groups, hs, total, k = _fit_stack(words, make_en, make_ar, avail_w, room1 - room0 - 2 * py, gap_in, gap_out,
                                       k_max=1.3)
     y = room0 + (room1 - room0 - total) / 2
@@ -2028,7 +2032,9 @@ def _poster(page, handle, n, of, L):
             _word_mark(fr, hl, word, wx, wy, j, accent, L, behind=True)
         for p in g:
             glow = (en_glow if hl == "glow" else None) if p is g[0] else ar_glow if p is g[-1] else None
-            if glow:  # not behind the IPA / English meaning
+            if p is g[0] and L.get("mark"):  # the design's own mark behind the word
+                L["mark"](fr, S / 2, yy + _h(p) / 2, _vis_w(p) + 2 * px, _h(p) + 2 * py, j)
+            elif glow:  # not behind the IPA / English meaning
                 _glow_pill(fr, S / 2, yy + _h(p) / 2, _vis_w(p) + 2 * px, _h(p) + 2 * py, glow)
             _put(fr, p, S / 2, yy + _h(p) / 2, "c")
             yy += _h(p) + gap_in * k
@@ -2172,6 +2178,140 @@ def _draw_clouds(page, pal, handle, n, of):
         pen=pen, wash=_mix(sky, (120, 180, 235), 0.45)))
 
 
+# ---------------------------------------------------------------- Colour match designs: every word its own colour,
+# its Arabic meaning in a deep shade of that same colour (the pair reads as one), warm paper, no rules
+_CM_TINTS = [(255, 214, 120), (150, 200, 255), (255, 160, 185), (150, 225, 170), (200, 175, 255), (255, 186, 140)]
+_CM_INKS = [(150, 98, 0), (22, 84, 176), (184, 30, 74), (20, 116, 58), (100, 56, 186), (176, 70, 24)]
+_CM_PASTEL = [(255, 230, 120), (186, 218, 255), (255, 196, 210), (186, 236, 196), (222, 206, 255), (255, 210, 170)]
+_CM_TILT = [-1.3, 1.0, -0.8, 1.2, -1.0, 0.9]
+
+
+def _crayon(w, h, col, seed=1):
+    """A waxy crayon fill: wobbly top and bottom edges, grainy streaks along the stroke."""
+    rng = np.random.default_rng(seed)
+    w, h = int(w), int(h)
+    yy = np.mgrid[0:h, 0:w][0].astype(np.float32)
+    top = 4 + _smooth_noise(w, rng, 4)[None, :]
+    bot = h - 4 + _smooth_noise(w, rng, 4)[None, :]
+    inside = ((yy > top) & (yy < bot)).astype(np.float32)
+    g = rng.uniform(0, 1, (h // 2 + 2, w // 6 + 2))
+    g = np.array(Image.fromarray((g * 255).astype(np.uint8)).resize((w, h), Image.BILINEAR), np.float32) / 255
+    tex = np.clip(0.35 + 0.55 * g + 0.35 * rng.uniform(0, 1, (h, w)), 0, 1)
+    tex = (tex > 0.55) * 0.85 + 0.15 * tex
+    a = Image.fromarray((inside * tex * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.6))
+    return _colored(a, col)
+
+
+def _ink_wash(w, h, col, seed=1):
+    """A loose watercolour puddle: a soft rounded slab, paler inside, the pigment pooled darker at the rim.
+    -> (image, pad)."""
+    rng = np.random.default_rng(seed)
+    pad = 24
+    W_, H_ = int(w + 2 * pad), int(h + 2 * pad)
+    m = Image.new("L", (W_, H_), 0)
+    n_ = 64
+    ang = np.linspace(0, 2 * np.pi, n_, endpoint=False)
+    rr = 1 + _smooth_noise(n_ + 8, rng, 0.06, ((8, 1.0), (3, 0.4)))[:n_]
+    e = 2 / 4.5  # superellipse
+    ImageDraw.Draw(m).polygon([(W_ / 2 + (w / 2 + 4) * r * np.sign(np.cos(t)) * abs(np.cos(t)) ** e,
+                                H_ / 2 + (h / 2 + 2) * r * np.sign(np.sin(t)) * abs(np.sin(t)) ** e)
+                               for t, r in zip(ang, rr)], fill=255)
+    m = m.filter(ImageFilter.GaussianBlur(2.2))
+    a = np.array(m, np.float32) / 255
+    edge = np.clip(a - np.array(m.filter(ImageFilter.GaussianBlur(9)), np.float32) / 255, 0, 1) * 1.8
+    blot = np.array(Image.fromarray((rng.uniform(0, 1, (H_ // 10 + 2, W_ // 10 + 2)) * 255).astype(np.uint8))
+                    .resize((W_, H_), Image.BICUBIC), np.float32) / 255
+    alpha = np.clip(a * (0.55 + 0.25 * blot) + edge * 0.5, 0, 1)
+    return _colored(Image.fromarray((alpha * 255).astype(np.uint8)), col), pad
+
+
+def _tilted_pill(fr, x0, y0, w, h, col, j):
+    """A pastel pill leaning a little, a soft shadow in a deeper shade of its own colour, a faint shine on top."""
+    w, h, p = int(w), int(h), 50
+    lay = Image.new("RGBA", (w + 2 * p, h + 2 * p), (0, 0, 0, 0))
+    m = Image.new("L", lay.size, 0)
+    r = h * 0.32
+    ImageDraw.Draw(m).rounded_rectangle([p, p, p + w, p + h], r, fill=255)
+    sh = Image.new("L", lay.size, 0)
+    sh.paste(m.crop((0, 0, lay.width, lay.height - 6)), (0, 6))
+    lay.alpha_composite(_colored(sh.filter(ImageFilter.GaussianBlur(12)), _mix(col, (0, 0, 0), 0.35), 0.32))
+    lay.alpha_composite(_colored(m, col))
+    hi = Image.new("L", lay.size, 0)
+    ImageDraw.Draw(hi).rounded_rectangle([p + 3, p + 2, p + w - 3, p + h * 0.45], r, fill=255)
+    hi = Image.composite(hi, Image.new("L", lay.size, 0), m)
+    lay.alpha_composite(_colored(hi.filter(ImageFilter.GaussianBlur(4)), (255, 255, 255), 0.28))
+    t = _CM_TILT[j % len(_CM_TILT)]
+    lim = math.degrees(math.asin(min(1, 10 / max(w, 1))))  # the ends move at most ~5 px up / down
+    lay = lay.rotate(math.copysign(min(abs(t), lim), t), resample=Image.BICUBIC)
+    fr.alpha_composite(lay, (int(x0 - p), int(y0 - p)))
+
+
+def _colour_match(page, pal, handle, n, of, kind):
+    """The Colour match designs (kind = pastel / watercolour / crayon / tape / inkwash): warm paper, every word
+    centred on its own colour mark, its Arabic meaning under it in a deep shade of the same colour."""
+    sc = _set_colors(pal)
+    if sc:  # a colour set: its strong colours (lightened for the marks), its deep colours for the Arabic
+        cols, inks = [_mix(c, (255, 255, 255), 0.45) for c in sc["pens"]], sc["inks"]
+    else:
+        cols, inks = (_CM_PASTEL if kind == "pastel" else _CM_TINTS), _CM_INKS
+    words = page["words"]
+
+    def ar_col(w):
+        return inks[next((i for i, x in enumerate(words) if x["en"] == w["en"]), 0) % len(inks)]
+
+    def mark(fr, cx, cy, w, h, j):  # (cx, cy) = the word's centre, w x h = the box around its letters
+        c = cols[j % len(cols)]
+        x0, y0 = cx - w / 2, cy - h / 2
+        if kind == "pastel":
+            _tilted_pill(fr, x0, y0, w, h, c, j)
+        elif kind == "watercolour":
+            _multiply(fr, _brush_stroke(w + 40, h * 1.05, c, seed=70 + j), x0 - 20, y0 - h * 0.02)
+        elif kind == "crayon":
+            cr = _crayon(w + 24, h * 0.98, c, 50 + j).rotate([-1.0, 0.8, -0.6, 1.0, -0.8][j % 5], Image.BICUBIC,
+                                                             expand=True)
+            _multiply(fr, cr, cx - cr.width / 2, cy - cr.height / 2)
+        elif kind == "tape":
+            tp = _tape(w + 30, h * 1.02, c, seed=90 + j)
+            sh = _colored(tp.split()[3].filter(ImageFilter.GaussianBlur(5)), _mix(c, (0, 0, 0), 0.4), 0.25)
+            fr.alpha_composite(sh, (int(cx - tp.width / 2), int(cy - tp.height / 2 + 4)))
+            _multiply(fr, tp, cx - tp.width / 2, cy - tp.height / 2)
+        else:  # inkwash
+            bl, pad = _ink_wash(w + 20, h, c, 11 + j)
+            _multiply(fr, bl, x0 - 10 - pad, y0 - pad)
+
+    def bg(has_t, has_s):
+        fr = _grain(Image.new("RGBA", (S, S), (252, 251, 248, 255)), 2.2)
+        return fr, 110 + 60 * has_t + 40 * has_s, S - 100, 70
+
+    ink = (18, 18, 26)
+    gaps = {"pastel": (18, 74, 26, 11), "watercolour": (16, 74, 26, 12), "crayon": (16, 74, 24, 11),
+            "tape": (18, 74, 26, 12), "inkwash": (18, 74, 30, 12)}[kind]
+    return _poster(page, handle, n, of, dict(
+        bg=bg, t_font=ALEXANDRIA, t_weight="Bold", t_col=ink, s_col=ink, en=(ALEXANDRIA, "Bold", ink, 82, None),
+        ar=(TAJAWAL, "Black", ink, 80, None, ink), h_col=(90, 90, 100), n_col=(110, 110, 120), accent=ink,
+        handle_at="under", mark=mark, ar_col=ar_col, gaps=gaps))
+
+
+def _draw_cm_pastel(page, pal, handle, n, of):
+    return _colour_match(page, pal, handle, n, of, "pastel")
+
+
+def _draw_cm_watercolour(page, pal, handle, n, of):
+    return _colour_match(page, pal, handle, n, of, "watercolour")
+
+
+def _draw_cm_crayon(page, pal, handle, n, of):
+    return _colour_match(page, pal, handle, n, of, "crayon")
+
+
+def _draw_cm_tape(page, pal, handle, n, of):
+    return _colour_match(page, pal, handle, n, of, "tape")
+
+
+def _draw_cm_inkwash(page, pal, handle, n, of):
+    return _colour_match(page, pal, handle, n, of, "inkwash")
+
+
 _DRAW = {"cards": _draw_cards, "grid": _draw_grid, "table": _draw_table, "notebook": _draw_notebook,
          "minimal": _draw_minimal, "chalk": _draw_chalk, "poster": _draw_poster, "glass": _draw_glass,
          "bento": _draw_bento, "swiss": _draw_swiss, "dictionary": _draw_dictionary, "chat": _draw_chat,
@@ -2179,7 +2319,8 @@ _DRAW = {"cards": _draw_cards, "grid": _draw_grid, "table": _draw_table, "notebo
          "highlighter": _draw_highlighter, "brush": _draw_brush, "swoosh": _draw_swoosh, "tape": _draw_tape,
          "soft": _draw_soft, "pencil": _draw_pencil, "document": _draw_document,
          "skycards": _draw_skycards, "torn": _draw_torn,
-         "clouds": _draw_clouds}
+         "clouds": _draw_clouds, "cm_pastel": _draw_cm_pastel, "cm_watercolour": _draw_cm_watercolour,
+         "cm_crayon": _draw_cm_crayon, "cm_tape": _draw_cm_tape, "cm_inkwash": _draw_cm_inkwash}
 
 
 def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0, layout="side",
