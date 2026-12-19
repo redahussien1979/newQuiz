@@ -1689,7 +1689,9 @@ def posts_ui():
                                    "Pencil = coloured-pencil shading · Document = the words on one page "
                                    "(page-icon look) · Sky cards = light-blue rows (best with Sky page colours) · "
                                    "Swiss = strict grid, big numbers · Chat = a messaging-app screen · "
-                                   "Torn paper = blue torn edges, red Arabic, centred")
+                                   "Torn paper = blue torn edges, red Arabic, centred · Colour match = every word on its own "
+                                   "colour mark (pastel, watercolour, crayon, paper tape, ink wash), its Arabic in "
+                                   "the same colour")
         p_pal = gr.Dropdown(word_posts.palette_choices(), value="own", label="Colours",
                             info="Design's own colours = each design as designed · a colour set recolours the whole "
                                  "design (marker, strokes, tape, paper, clouds, words, bars, glow)")

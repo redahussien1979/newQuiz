@@ -114,6 +114,12 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   `_OPT["recolour"]` and `_set_colors(pal)` recolours the designs with fixed colours (highlighter marker + pen,
   brush inks, tape / pencil pens, soft tints, Torn paper band / Arabic / glow, Clouds sky / words / bars / glow).
   The user's taste: clean background, clear bold type, one realistic mark per word, not busy — never propose neon looks.
+  Colour match designs (`cm_pastel` / `cm_watercolour` / `cm_crayon` / `cm_tape` / `cm_inkwash`, `_colour_match`) =
+  `_poster` on warm grainy paper with a look-dict `mark(fr, cx, cy, w, h, j)` behind each English word (tilted
+  pastel pill `_tilted_pill`, `_brush_stroke`, `_crayon`, `_tape`, `_ink_wash`) and `ar_col(w)` = the Arabic in a deep
+  shade of its word's colour (`_CM_TINTS` / `_CM_PASTEL` / `_CM_INKS`; a colour set: `pens` lightened / `inks`);
+  look-dict `gaps` = (gap_in, gap_out, px, py). Always stacked; they ignore the Word highlight menu. The user loves
+  the colour-matched Arabic and the watercolour brush.
 - English tabs (English Words incl. Words video, Texts, News): handle `@logolept AR EN` (`app.EN_HANDLE`, `style_tab(handle_default)`, their examples)
 - `engine/templates/words_video.py` — template `wordsvideo`, English Words sub-tab 🎬 Words video (after 🖼️ Image
   posts; `app.words_video_ui` / `wire_words_video`, own project bar, shares 🎨 Style & sound + 🔚 Ending; its preview
