@@ -198,6 +198,7 @@ class MCQVideo:
         self.card_ink = self.st["card_text"]
         self.qs = parse_questions(m.get("questions", ""))
         self.fx = {k for k in (m.get("fx") or []) if k in FX_KEYS}
+        self.no_timer = False  # True for the 🖼️ Images pictures: the countdown is not drawn
         self.show_letters = m.get("letters", True) is not False  # أ ب ج د / A B C D before the options
         self.T = max(2.0, float(m.get("think_seconds") or 5))
         self.R = max(1.5, float(m.get("reveal_seconds") or 2.8))
@@ -289,6 +290,11 @@ class MCQVideo:
             q["voice"].append((q["r"] + 0.3, narr[(i, "e")]))
             rev = max(rev, 0.3 + audio_length(narr[(i, "e")]) + 0.6)
         q["D"] = q["r"] + rev
+
+    def still_time(self, i):
+        """Video time of question i's picture (🖼️ Images): every option in, before the answer is shown."""
+        q = self.qs[i]
+        return q["t0"] + q["pre"] + max(q["ts"], q["opt_t"][-1] + 0.45) + 0.05
 
     # ------------------------------------------------------------ assets
     def _assets(self, i):
@@ -451,7 +457,7 @@ class MCQVideo:
         # timer ring, then explanation
         ty = q["opt_y0"] + (len(q["opts"]) - 1) * 140 + 150
         ty = min(ty, 1450)
-        if ts - 0.3 <= u < r + 0.2:
+        if ts - 0.3 <= u < r + 0.2 and not self.no_timer:
             rem = 1 - prog(u, ts, r)
             left = max(0, math.ceil(r - u)) if u >= ts else int(T)
             col = RED if (r - u) <= 2 and u >= ts else self.accent
