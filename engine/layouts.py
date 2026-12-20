@@ -159,7 +159,7 @@ class Layout:
     def timer(self, frame, cx, cy, q, u, col, ink, alpha=1.0):
         """The project's own timer type and effects, in this layout's colours."""
         ts, r, think = q["ts"], q["r"], self.v.T
-        if not ts - 0.3 <= u < r + 0.2:
+        if not ts - 0.3 <= u < r + 0.2 or self.v.no_timer:
             return
         rem = 1 - prog(u, ts, r)
         left = max(0, math.ceil(r - u)) if u >= ts else int(think)

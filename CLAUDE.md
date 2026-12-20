@@ -26,6 +26,17 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
 - `engine/icons.py` — icons + event card; `engine/strings.py` — Arabic/English wording
 - `engine/countries.py` — country names/flags/outlines (`data/`, built by `tools/build_countries.py`), true-size maps
 - Timeline modes: `calendar`, `ago`, `scale` (number line with `unit`); options `maps` (true-size map scene) and `guess`
+- `engine/quiz_cards.py` — Multiple Choice sub-tab 🖼️ Images (`app.quiz_images_tab` / `wire_quiz_images` →
+  `render.render_quiz_images(project, out_dir, design, size, header)` → q01.png … + zip in OUT_DIR/quiz_images_*): one
+  picture per question = question + options only (no answer, no timer). Design `light` / `dark` = Premium
+  (`draw_question`: paper background with two blurred glows + dot grid, white question card with a number badge, option
+  cards with coloured letter tiles `TILES`; one size for the question and ONE for all options, lines balanced
+  (`_balanced`) and set on baselines (`_line`); the option size is searched from big to small and the question gets the
+  height left, best = max of min(question, 1.25 x option); square + 4 short options = 2 x 2 grid; still too tall = the
+  block layer is scaled down) or `video` = a 1080x1920 frame of the video at `MCQVideo.still_time(i)` with
+  `no_timer = True` (`Layout.timer` and mcq `_question` skip the countdown). `SIZES` / `SIZE_CHOICES`: facebook
+  1080x1350 (default), square 1080x1080, story 1080x1920; `HEADER_PARTS` count / level / progress each optional
+  (their room goes to the block). Footer: "write your answer in the comments" + the project handle.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`

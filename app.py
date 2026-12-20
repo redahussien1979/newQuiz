@@ -28,12 +28,13 @@ from engine.core import COLOR_NAMES, THEME_NAMES, RenderStopped, check_stop, set
 from engine.icons import ICON_NAMES
 from engine.mcq_styles import STYLE_NAMES
 from engine.timers import TIMER_FX, TIMER_NAMES
-from engine.render import render_clip, render_cover, render_still, render_video
+from engine.render import render_clip, render_cover, render_quiz_images, render_still, render_video
 from engine.templates import TEMPLATES
 from engine.header_fx import NUMBER_STYLES
 from engine.layouts import LAYOUT_NAMES
 from engine.quiz_fx import FX_KEYS, FX_OPTIONS
 from engine.templates.mcq import HEADER_STYLES, TITLE_STYLES, narration_report, parse_questions
+from engine.quiz_cards import HEADER_PARTS, SIZE_CHOICES
 from engine.templates.vocab import GROUP_CHOICES, GROUPS, PACES, TYPE_CHOICES, add_item, clips_report, to_word_cards
 from engine.templates.vocab import LIST_STYLES as VC_LIST_STYLES
 from engine.templates.vocab import TITLE_STYLES as VC_TITLE_STYLES
@@ -1339,6 +1340,47 @@ def wire_batch(xl, pv, fields, m_qs, m_narr, m_title):
     dep.success(render_all, inputs + [xl["title"]] + fields,
                 [pv["vid"], pv["info"], xl["files"], xl["zip"], pv["busy"], pv["tabs"], pv["clip"], pv["rd"], xl["go"]],
                 **_progress_on(dep, pv["vid"]))
+
+
+# ------------------------------------------------------------------ Multiple Choice -> pictures
+QUIZ_IMG_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Video style (1080×1920 only)", "video")]
+
+
+def quiz_images_tab():
+    gr.Markdown("Save every question of this quiz as a picture: the question and its options, without the timer "
+                "or the answer. **Premium** = big, clear type on clean cards (long text wraps and shrinks to fit). "
+                "**Video style** = a frame of the video in its own layout. Language, font and handle come from "
+                "the project.")
+    with gr.Row():
+        size = gr.Dropdown(SIZE_CHOICES, value="facebook", label="Size")
+        design = gr.Dropdown(QUIZ_IMG_DESIGNS, value="light", label="Design")
+    header = gr.CheckboxGroup(HEADER_PARTS, value=[k for _, k in HEADER_PARTS], label="Show at the top",
+                              info="Untick what you don't want: its room goes to the question and options "
+                                   "(Premium designs).")
+    go = gr.Button("🖼️ Make the pictures", variant="primary")
+    info = gr.Markdown()
+    gal = gr.Gallery(label="Pictures", columns=4, height=420, visible=False, object_fit="contain")
+    zp = gr.DownloadButton("📦 Download all pictures (.zip)", visible=False, variant="primary")
+    return dict(size=size, design=design, header=header, go=go, info=info, gal=gal, zip=zp)
+
+
+def wire_quiz_images(ui, fields):
+    def make(size, design, header, *vals, progress=gr.Progress()):
+        try:
+            progress(0, desc="Drawing the pictures…")
+            out_dir = os.path.join(OUT_DIR, f"quiz_images_{_stamp()}")
+            paths = render_quiz_images(values_to_project("mcq", vals), out_dir, design, size, header or [])
+            path = os.path.join(out_dir, os.path.basename(out_dir) + ".zip")
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:  # PNG is already compressed
+                for p in paths:
+                    z.write(p, os.path.basename(p))
+        except Exception as e:
+            raise gr.Error(_msg(e))
+        note = " (Video style is always 1080×1920)" if design == "video" and size != "story" else ""
+        return (gr.update(value=paths, visible=True), gr.update(value=path, visible=True),
+                f"✅ **{len(paths)} pictures** saved in `{_where(out_dir)}`{note}")
+
+    ui["go"].click(make, [ui["size"], ui["design"], ui["header"]] + fields, [ui["gal"], ui["zip"], ui["info"]])
 
 
 # ------------------------------------------------------------------ Excel batch (Timeline Collision)
@@ -4231,6 +4273,9 @@ def build_ui():
                         with gr.Tab("📊 Excel batch"):
                             with gr.Column(elem_classes="pane"):
                                 xl = batch_tab()
+                        with gr.Tab("🖼️ Images"):
+                            with gr.Column(elem_classes="pane"):
+                                mq_img = quiz_images_tab()
                         mq_st = style_tab()
                         mq_end = ending_tab(COUNT_NOTE)
                     mq_fields = shared_fields(mq_st, mq_end) + [m_title, m_sub, m_qs, m_think, m_rev, m_acc, m_style,
@@ -4242,6 +4287,7 @@ def build_ui():
             gr.on(triggers=[m_narr.change, m_qs.change], fn=narration_report, inputs=[m_narr, m_qs],
                   outputs=m_narr_info, trigger_mode="always_last", show_progress="hidden")
             wire_batch(xl, mq_pv, mq_fields, m_qs, m_narr, m_title)
+            wire_quiz_images(mq_img, mq_fields)
 
             def theme_follows(style, colors):
                 """Picking a Theme should visibly change the video: switch the style to Theme colours."""

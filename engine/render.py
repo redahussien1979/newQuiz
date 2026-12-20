@@ -170,6 +170,29 @@ def render_cover(project, out_path):
     return out_path
 
 
+def render_quiz_images(project, out_dir, design="light", size="facebook", header=("count", "level", "progress")):
+    """Multiple Choice -> one PNG per question (q01.png): the question and its options, no timer, no answer.
+    design = "light" / "dark" (engine/quiz_cards.py Premium, in `size` with the `header` parts) or "video" (a
+    1080x1920 frame of the video in its own layout). Returns the file paths in order."""
+    from .quiz_cards import draw_question
+    video = build(project)  # also sets the project's font
+    video.no_timer = True  # a picture has no countdown
+    handle = project.get("settings", {}).get("handle", "")
+    os.makedirs(out_dir, exist_ok=True)
+    paths = []
+    n = len(video.qs)
+    for i, q in enumerate(video.qs):
+        check_stop()
+        path = os.path.join(out_dir, f"q{i + 1:02d}.png")
+        if design == "video":
+            img = video.render(video.still_time(i))
+        else:
+            img = draw_question(q, i, n, video.lang, handle, design, size, header)
+        img.save(path)
+        paths.append(path)
+    return paths
+
+
 def render_clip(project, out_path, t0=0.0, secs=6.0, fps=15, scale=3):
     """Fast low-resolution motion preview (with sound) of a few seconds starting at t0."""
     import subprocess
