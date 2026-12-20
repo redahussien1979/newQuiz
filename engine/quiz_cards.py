@@ -103,7 +103,7 @@ def _shadow(frame, x, y, w, h, r, col, alpha, blur, dy):
     frame.alpha_composite(sh, (int(x - pad), int(y - pad + dy)))
 
 
-def _card(frame, x, y, w, h, r, lk, light):
+def _card(frame, x, y, w, h, r, lk, light, kind="opt"):
     if light:  # two shadows: a soft wide one + a tight contact one
         _shadow(frame, x, y, w, h, r, lk["shadow"], 46, 34, 22)
         _shadow(frame, x, y, w, h, r, lk["shadow"], 30, 6, 4)
@@ -114,6 +114,24 @@ def _card(frame, x, y, w, h, r, lk, light):
         rim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         ImageDraw.Draw(rim).rounded_rectangle([0, 0, w - 1, h - 1], r, outline=(255, 255, 255, 26), width=2)
         frame.alpha_composite(rim, (int(x), int(y)))
+
+
+def _badge(lay, x, y, d, i, lk):
+    """The question number on the card's top edge: a coloured disc in a ring of the card colour."""
+    col = lk.get("accent", TILES[i % 4])
+    _shadow(lay, x, y, d, d, d // 2, col, 90, 14, 8)
+    ring = _circle(d, lk["card"])
+    ring.alpha_composite(_circle(d - 16, col), (8, 8))
+    num = _t(str(i + 1), int(d * 0.5), lk.get("badge_ink", (255, 255, 255)))
+    ring.alpha_composite(num, ((d - num.width) // 2, (d - num.height) // 2))
+    lay.alpha_composite(ring, (x, y))
+
+
+def _tile(lay, x, y, s, k, letter, lk):
+    """The option's letter on a rounded square in the option's colour."""
+    lay.alpha_composite(_rrect(s, s, int(s * 0.29), lk.get("tiles", TILES)[k]), (x, y))
+    let = _t(letter, int(s * 0.58), lk.get("tile_ink", (255, 255, 255)))
+    lay.alpha_composite(let, (x + (s - let.width) // 2, y + (s - let.height) // 2))
 
 
 def _background(lk, light, H):
@@ -205,10 +223,10 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     H = SIZES.get(size, SIZES["story"])[1]
     tall = H >= 1600
     lk = LOOKS.get(look, LOOKS["light"])
-    light = look != "dark"
+    light = look != "dark" and not lk.get("dark")
     rtl = lang == "ar"
     L = S(lang)
-    frame = _background(lk, light, H)
+    frame = lk.get("bg_fn", _background)(lk, light, H)
 
     # ---- header (each part optional): "Question i of n" chip + difficulty pill on one row, progress bars under it
     header = set(header or ())
@@ -222,10 +240,10 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
         row.append((chip, False))
     if "level" in header and q.get("level"):
         col = LEVEL_COLS[q["level"]]
-        lt, lb = _line(L["levels"][q["level"]], fs - 4, lk["ink"], "Bold")
+        lt, lb = _line(L["levels"][q["level"]], fs - 4, lk.get("pill_ink", lk["ink"]), "Bold")
         dot = 18
         lw = lt.width + dot + 70
-        pill = _rrect(lw, ch, ch // 2, lk["card"])
+        pill = _rrect(lw, ch, ch // 2, lk.get("pill", lk["card"]))
         dx = (lw - 28 - dot) if rtl else 28
         ImageDraw.Draw(pill).ellipse([dx, (ch - dot) // 2, dx + dot, (ch + dot) // 2], fill=col + (255,))
         pill.alpha_composite(lt, (26 if rtl else 28 + dot + 14, ch // 2 + int((fs - 4) * 0.36) - lb))
@@ -248,14 +266,14 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
             for k in range(n):
                 kk = (n - 1 - k) if rtl else k
                 on = kk <= i
-                bar = _rrect(dw, 10, 5, (TILES[i % 4] if kk == i else lk["dot"]) if on else lk["dot_off"])
+                bar = _rrect(dw, 10, 5, (lk.get("accent", TILES[i % 4]) if kk == i else lk["dot"]) if on else lk["dot_off"])
                 frame.alpha_composite(bar, (x + k * (dw + gap), y_bars))
         else:  # too many questions for bars: one slim line, filled up to this question (from the right in Arabic)
             lw = 600
             x = (W - lw) // 2
             frame.alpha_composite(_rrect(lw, 10, 5, lk["dot_off"]), (x, y_bars))
             fw = max(10, round(lw * (i + 1) / n))
-            frame.alpha_composite(_rrect(fw, 10, 5, TILES[i % 4]), (x + lw - fw if rtl else x, y_bars))
+            frame.alpha_composite(_rrect(fw, 10, 5, lk.get("accent", TILES[i % 4])), (x + lw - fw if rtl else x, y_bars))
         y_end = y_bars + 10
     y_bars = y_end - 10  # the block below starts from here
 
@@ -272,6 +290,8 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     tile_max = 104 if tall else 84
     full_w = X1 - X0 - tile_max - 110  # text room in a full-width option card
     half_w = (X1 - X0 - gap_o) // 2 - tile_max - 90  # in a 2 x 2 grid card (square pictures)
+    if lk.get("pointy"):  # bars with pointed ends: less room for the text
+        full_w, half_w = full_w - 70, half_w - 70
     grid = square and len(q["opts"]) == 4 and all(text_width(o, 40, "Bold") <= half_w for o in q["opts"])
 
     def options(o_size):
@@ -318,14 +338,9 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     m = 80  # room for the shadows and the badge
     lay = Image.new("RGBA", (W, block + 2 * m), (0, 0, 0, 0))
     y = m
-    _card(lay, X0, y, X1 - X0, q_h, 56, lk, light)
-    bx, by = W // 2 - badge // 2, y - badge // 2
-    _shadow(lay, bx, by, badge, badge, badge // 2, TILES[i % 4], 90, 14, 8)
-    ring = _circle(badge, lk["card"])
-    ring.alpha_composite(_circle(badge - 16, TILES[i % 4]), (8, 8))
-    num = _t(str(i + 1), int(badge * 0.5), (255, 255, 255))
-    ring.alpha_composite(num, ((badge - num.width) // 2, (badge - num.height) // 2))
-    lay.alpha_composite(ring, (bx, by))
+    hook = lambda name, default: lk.get(name, default)  # a design may replace a drawing step
+    hook("card_fn", _card)(lay, X0, y, X1 - X0, q_h, 56, lk, light, "q")
+    hook("badge_fn", _badge)(lay, W // 2 - badge // 2, y - badge // 2, badge, i, lk)
     lay.alpha_composite(qlay, (0, y + pad_top))
     y += q_h + gap_q
 
@@ -337,15 +352,14 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
             cx0, cy0 = X0 + col_k * (cw_ + gap_o), y + (0 if k < 2 else opt_h[0] + gap_o)
         else:
             cx0, cy0 = X0, y
-        _card(lay, cx0, cy0, cw_, h, min(40, h // 3), lk, light)
+        hook("card_fn", _card)(lay, cx0, cy0, cw_, h, min(40, h // 3), lk, light, "opt")
         tile = min(tile_max, h - 36)
-        tx = (cx0 + cw_ - 24 - tile) if rtl else (cx0 + 24)
-        lay.alpha_composite(_rrect(tile, tile, int(tile * 0.29), TILES[k]), (tx, cy0 + (h - tile) // 2))
-        let = _t(L["letters"][k], int(tile * 0.58), (255, 255, 255))
-        lay.alpha_composite(let, (tx + (tile - let.width) // 2, cy0 + (h - let.height) // 2))
+        inset = 24 + (int(h * 0.3) if lk.get("pointy") else 0)  # bars with pointed ends: the tile clears the point
+        tx = (cx0 + cw_ - inset - tile) if rtl else (cx0 + inset)
+        hook("tile_fn", _tile)(lay, tx, cy0 + (h - tile) // 2, tile, k, L["letters"][k], lk)
         n_l = len(ls)
         for j, line in enumerate(ls):
-            li, base = _line(line, os_, lk["ink"], "Bold")
+            li, base = _line(line, os_, lk.get("opt_ink", lk["ink"]), "Bold")
             bl = cy0 + h // 2 + int((j - (n_l - 1) / 2) * opitch) + int(os_ * 0.36)  # baseline
             lx = (tx - 36 - li.width) if rtl else (tx + tile + 36)
             lay.alpha_composite(li, (lx, bl - base))
@@ -360,33 +374,303 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
         free = avail - block
         frame.alpha_composite(lay, (0, TOP + free // 2 + min(30, free // 2) - m))
 
-    # ---- footer: call to answer + handle (square: on one line)
+    if lk.get("over_fn"):  # a frame / border drawn over the page (Islamic)
+        lk["over_fn"](frame, lk, H)
+
+    # ---- footer: call to answer + handle (square: on one line); `foot_lift` keeps it clear of a page frame
+    lift = lk.get("foot_lift", 0)
     if square:
         parts = [_line(cta, 32, lk["soft"], "Bold")] if cta else []
         if handle:
-            parts.append(_line(handle, 30, lk["ink"], "Bold"))
+            parts.append(_line(handle, 30, lk.get("foot_ink", lk["ink"]), "Bold"))
         if rtl:
             parts = parts[::-1]  # drawn left to right: the Arabic call on the right, read first
         sep = 44
         x = (W - sum(im.width for im, _ in parts) - sep * (len(parts) - 1)) // 2
         for k, (im, base) in enumerate(parts):
-            frame.alpha_composite(im, (x, H - 50 - base))
+            frame.alpha_composite(im, (x, H - 50 - lift - base))
             x += im.width
             if k < len(parts) - 1:
-                ImageDraw.Draw(frame).ellipse([x + sep // 2 - 4, H - 66, x + sep // 2 + 4, H - 58],
+                ImageDraw.Draw(frame).ellipse([x + sep // 2 - 4, H - 66 - lift, x + sep // 2 + 4, H - 58 - lift],
                                               fill=lk["soft"] + (255,))
                 x += sep
         return frame.convert("RGB")
     ct = _t(cta, 40 if tall else 34, lk["soft"], "Bold") if cta else None
-    ht = _t(handle, 34 if tall else 30, lk["ink"], "Bold") if handle else None
+    ht = _t(handle, 34 if tall else 30, lk.get("foot_ink", lk["ink"]), "Bold") if handle else None
     if ct and ht:
-        fy = H - (200 if tall else 112)
+        fy = H - (200 if tall else 112) - lift
         frame.alpha_composite(ct, ((W - ct.width) // 2, fy))
         frame.alpha_composite(ht, ((W - ht.width) // 2, fy + ct.height + (24 if tall else 16)))
     elif ct or ht:
         one = ct or ht
-        frame.alpha_composite(one, ((W - one.width) // 2, H - (150 if tall else 80) - one.height // 2))
+        frame.alpha_composite(one, ((W - one.width) // 2, H - (150 if tall else 80) - lift - one.height // 2))
     return frame.convert("RGB")
+
+
+# ---------------------------------------------------------------- more designs (each = a LOOKS entry + hooks)
+import math as _m
+
+
+def _outline(w, h, r, col, width, alpha=255):
+    """A rounded-rectangle outline, drawn 3x and scaled down."""
+    big = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+    ImageDraw.Draw(big).rounded_rectangle([width * SS // 2, width * SS // 2, w * SS - 1 - width * SS // 2,
+                                           h * SS - 1 - width * SS // 2], r * SS, outline=col + (alpha,),
+                                          width=width * SS)
+    return big.resize((w, h), Image.LANCZOS)
+
+
+def _ring(d, col, width, fill=None):
+    big = Image.new("RGBA", (d * SS, d * SS), (0, 0, 0, 0))
+    ImageDraw.Draw(big).ellipse([width * SS // 2, width * SS // 2, d * SS - 1 - width * SS // 2,
+                                 d * SS - 1 - width * SS // 2], fill=(fill + (255,)) if fill else None,
+                                outline=col + (255,), width=width * SS)
+    return big.resize((d, d), Image.LANCZOS)
+
+
+def _gradient(H, top, bottom):
+    g = Image.linear_gradient("L").resize((W, H))
+    return Image.composite(Image.new("RGBA", (W, H), bottom + (255,)), Image.new("RGBA", (W, H), top + (255,)), g)
+
+
+def _letter_in(lay, x, y, s, letter, col, k=0.56):
+    let = _t(letter, int(s * k), col)
+    lay.alpha_composite(let, (x + (s - let.width) // 2, y + (s - let.height) // 2))
+
+
+# ---- Islamic: emerald and gold, star lattice, double gold frame
+GOLD, GOLD_HI = (212, 175, 95), (240, 214, 150)
+
+
+def _star8(d, col, alpha=255, width=0):
+    """An eight-pointed star (two squares, one turned 45°)."""
+    big = Image.new("RGBA", (d * SS, d * SS), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(big)
+    c, r = d * SS / 2, d * SS / 2 * 0.98
+    for a0 in (0, 45):
+        pts = [(c + r * _m.cos(_m.radians(a0 + 45 + 90 * j)), c + r * _m.sin(_m.radians(a0 + 45 + 90 * j)))
+               for j in range(4)]
+        if width:
+            dr.polygon(pts, outline=col + (alpha,), width=width * SS)
+        else:
+            dr.polygon(pts, fill=col + (alpha,))
+    return big.resize((d, d), Image.LANCZOS)
+
+
+def _isl_bg(lk, light, H):
+    bg = _gradient(H, (10, 66, 54), (3, 30, 27))
+    pat = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    st = _star8(64, GOLD, 26, width=2)
+    for yy in range(-32, H, 96):
+        for xx in range(-32 + (48 if (yy // 96) % 2 else 0), W, 96):
+            pat.alpha_composite(st, (xx, yy))
+    bg.alpha_composite(pat)
+    glow = Image.new("RGBA", (W // 4, H // 4), (0, 0, 0, 0))  # soft light in the middle
+    ImageDraw.Draw(glow).ellipse([40, H // 16, W // 4 - 40, H // 4 - H // 16], fill=(40, 140, 110, 70))
+    bg.alpha_composite(glow.filter(ImageFilter.GaussianBlur(30)).resize((W, H), Image.BICUBIC))
+    return bg
+
+
+def _isl_frame(frame, lk, H):
+    for inset, width, alpha in ((22, 3, 230), (34, 1, 150)):
+        frame.alpha_composite(_outline(W - 2 * inset, H - 2 * inset, 18, GOLD, width, alpha), (inset, inset))
+    s = _star8(34, GOLD)
+    for x, y in ((22, 22), (W - 22, 22), (22, H - 22), (W - 22, H - 22)):
+        frame.alpha_composite(s, (x - 17, y - 17))
+
+
+def _isl_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+    _shadow(lay, x, y, w, h, r, (0, 0, 0), 120, 22, 12)
+    lay.alpha_composite(_rrect(w, h, r, (8, 58, 48) if kind == "q" else (7, 50, 42)), (int(x), int(y)))
+    lay.alpha_composite(_outline(w, h, r, GOLD, 3 if kind == "q" else 2), (int(x), int(y)))
+    if kind == "q":
+        lay.alpha_composite(_outline(w - 24, h - 24, max(4, r - 10), GOLD, 1, 110), (int(x) + 12, int(y) + 12))
+
+
+def _isl_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_star8(s, GOLD), (x, y))
+    _letter_in(lay, x, y, s, letter, (6, 44, 38), 0.46)
+
+
+def _isl_badge(lay, x, y, d, i, lk):
+    _shadow(lay, x, y, d, d, d // 2, (0, 0, 0), 140, 12, 6)
+    lay.alpha_composite(_star8(d, GOLD), (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), (6, 44, 38), 0.42)
+
+
+# ---- Exam paper: ruled paper, ink bubbles, red marking
+NAVY_INK, RED_INK = (28, 36, 78), (200, 48, 44)
+
+
+def _exam_bg(lk, light, H):
+    bg = Image.new("RGBA", (W, H), (251, 249, 241, 255))
+    d = ImageDraw.Draw(bg)
+    for yy in range(140, H, 58):
+        d.line([(0, yy), (W, yy)], fill=(150, 185, 225, 255), width=2)
+    d.line([(W - 80, 0), (W - 80, H)], fill=(225, 120, 120, 255), width=2)
+    d.line([(80, 0), (80, H)], fill=(225, 120, 120, 255), width=2)
+    for yy in (H // 5, H // 2, H * 4 // 5):  # punched holes
+        d.ellipse([28, yy - 16, 60, yy + 16], fill=(222, 216, 200, 255))
+    return bg
+
+
+def _exam_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+    if kind == "q":  # the question on a clean white slip
+        _shadow(lay, x, y, w, h, 10, (60, 50, 30), 40, 10, 5)
+        lay.alpha_composite(_rrect(w, h, 10, (255, 255, 255)), (int(x), int(y)))
+        lay.alpha_composite(_outline(w, h, 10, NAVY_INK, 2, 160), (int(x), int(y)))
+    else:  # an answer line: white band with a thin ink rule under it
+        lay.alpha_composite(_rrect(w, h, 10, (255, 255, 255)), (int(x), int(y)))
+        lay.alpha_composite(_outline(w, h, 10, (190, 196, 214), 2), (int(x), int(y)))
+
+
+def _exam_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_ring(s, NAVY_INK, max(3, s // 22), (255, 255, 255)), (x, y))
+    _letter_in(lay, x, y, s, letter, NAVY_INK, 0.5)
+
+
+def _exam_badge(lay, x, y, d, i, lk):
+    lay.alpha_composite(_ring(d, RED_INK, 5, (255, 255, 255)), (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), RED_INK, 0.46)
+
+
+# ---- Game show: stage with light rays, gold-edged bars with pointed ends
+GS_GOLD = (247, 200, 70)
+
+
+def _gs_bg(lk, light, H):
+    bg = _gradient(H, (34, 22, 96), (6, 6, 28))
+    rays = Image.new("RGBA", (W // 2, H // 2), (0, 0, 0, 0))
+    d = ImageDraw.Draw(rays)
+    cx, cy, R = W // 4, -40, H
+    for k in range(0, 360, 12):
+        a0, a1 = _m.radians(k), _m.radians(k + 6)
+        d.polygon([(cx, cy), (cx + R * _m.cos(a0), cy + R * _m.sin(a0)), (cx + R * _m.cos(a1), cy + R * _m.sin(a1))],
+                  fill=(120, 110, 255, 22))
+    bg.alpha_composite(rays.filter(ImageFilter.GaussianBlur(3)).resize((W, H), Image.BICUBIC))
+    spot = Image.new("RGBA", (W // 4, H // 4), (0, 0, 0, 0))
+    ImageDraw.Draw(spot).ellipse([30, -60, W // 4 - 30, H // 8], fill=(150, 120, 255, 90))
+    bg.alpha_composite(spot.filter(ImageFilter.GaussianBlur(28)).resize((W, H), Image.BICUBIC))
+    return bg
+
+
+def _hex_bar(w, h, fill, edge, width):
+    big = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    p = h * SS * 0.42
+    m = width * SS
+    pts = [(p, m), (w * SS - p, m), (w * SS - m, h * SS / 2), (w * SS - p, h * SS - m), (p, h * SS - m),
+           (m, h * SS / 2)]
+    d.polygon(pts, fill=fill + (255,))
+    d.line(pts + [pts[0]], fill=edge + (255,), width=width * SS, joint="curve")
+    return big.resize((w, h), Image.LANCZOS)
+
+
+def _gs_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+    glow = Image.new("RGBA", (w + 80, h + 80), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).rounded_rectangle([40, 40, w + 40, h + 40], 24, fill=GS_GOLD + (60 if kind == "q" else 30,))
+    lay.alpha_composite(glow.filter(ImageFilter.GaussianBlur(16)), (int(x) - 40, int(y) - 40))
+    if kind == "q":
+        lay.alpha_composite(_rrect(w, h, 26, (16, 20, 72)), (int(x), int(y)))
+        lay.alpha_composite(_outline(w, h, 26, GS_GOLD, 4), (int(x), int(y)))
+    else:
+        lay.alpha_composite(_hex_bar(w, h, (14, 18, 64), GS_GOLD, 3), (int(x), int(y)))
+
+
+def _gs_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_ring(s, GS_GOLD, max(3, s // 20), (24, 26, 86)), (x, y))
+    _letter_in(lay, x, y, s, letter, GS_GOLD, 0.5)
+
+
+def _gs_badge(lay, x, y, d, i, lk):
+    _shadow(lay, x, y, d, d, d // 2, GS_GOLD, 120, 16, 0)
+    coin = _circle(d, (196, 140, 30))
+    coin.alpha_composite(_circle(d - 12, GS_GOLD), (6, 6))
+    coin.alpha_composite(_ring(d - 26, (196, 140, 30), 2), (13, 13))
+    lay.alpha_composite(coin, (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), (40, 26, 6), 0.46)
+
+
+# ---- Editorial: white page, hairlines, one accent colour
+ED_ACCENT, ED_INK = (29, 78, 216), (18, 20, 30)
+
+
+def _ed_bg(lk, light, H):
+    bg = Image.new("RGBA", (W, H), (252, 251, 248, 255))
+    ImageDraw.Draw(bg).rectangle([0, 0, W, 12], fill=ED_ACCENT + (255,))
+    return bg
+
+
+def _ed_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+    if kind == "q":  # no box: a short accent rule under the question
+        lay.alpha_composite(_rrect(140, 8, 4, ED_ACCENT), (int(x + w / 2 - 70), int(y + h - 12)))
+    else:
+        lay.alpha_composite(_rrect(w, h, 14, (255, 255, 255)), (int(x), int(y)))
+        lay.alpha_composite(_outline(w, h, 14, (214, 216, 224), 2), (int(x), int(y)))
+
+
+def _ed_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_ring(s, ED_ACCENT, max(3, s // 26)), (x, y))
+    _letter_in(lay, x, y, s, letter, ED_ACCENT, 0.48)
+
+
+def _ed_badge(lay, x, y, d, i, lk):
+    lay.alpha_composite(_circle(d, ED_ACCENT), (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), (255, 255, 255), 0.46)
+
+
+# ---- Corporate navy: solid navy page, white cards, gold tiles
+CN_NAVY, CN_GOLD = (14, 30, 68), (238, 182, 52)
+
+
+def _cn_bg(lk, light, H):
+    bg = _gradient(H, (20, 40, 88), (10, 22, 52))
+    lines = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lines)
+    for k in range(-H, W, 46):
+        d.line([(k, H), (k + H, 0)], fill=(255, 255, 255, 9), width=2)
+    bg.alpha_composite(lines)
+    return bg
+
+
+def _cn_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+    _shadow(lay, x, y, w, h, r, (0, 0, 0), 110, 26, 14)
+    lay.alpha_composite(_rrect(w, h, min(r, 28), (255, 255, 255)), (int(x), int(y)))
+    if kind == "q":
+        lay.alpha_composite(_rrect(w, 10, 5, CN_GOLD), (int(x), int(y + h - 10)))
+
+
+def _cn_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_rrect(s, s, int(s * 0.22), CN_NAVY), (x, y))
+    _letter_in(lay, x, y, s, letter, CN_GOLD, 0.54)
+
+
+def _cn_badge(lay, x, y, d, i, lk):
+    _shadow(lay, x, y, d, d, d // 2, (0, 0, 0), 120, 12, 6)
+    lay.alpha_composite(_circle(d, CN_GOLD), (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), CN_NAVY, 0.46)
+
+
+LOOKS.update({
+    "islamic": dict(bg=(5, 40, 34), ink=(250, 240, 212), soft=(206, 196, 150), shadow=(0, 0, 0), card=(8, 58, 48),
+                    chip=GOLD, chip_ink=(6, 44, 38), pill=(8, 58, 48), pill_ink=(250, 240, 212), dot=GOLD,
+                    dot_off=(30, 84, 70), accent=GOLD_HI, bg_fn=_isl_bg, over_fn=_isl_frame, card_fn=_isl_card,
+                    tile_fn=_isl_tile, badge_fn=_isl_badge, dark=True, foot_lift=26),
+    "exam": dict(bg=(251, 249, 241), ink=NAVY_INK, soft=(110, 116, 140), shadow=(60, 50, 30), card=(255, 255, 255),
+                 chip=NAVY_INK, chip_ink=(255, 255, 255), dot=NAVY_INK, dot_off=(210, 212, 222), accent=RED_INK,
+                 bg_fn=_exam_bg, card_fn=_exam_card, tile_fn=_exam_tile, badge_fn=_exam_badge),
+    "gameshow": dict(bg=(12, 10, 40), ink=(255, 255, 255), soft=(190, 186, 230), shadow=(0, 0, 0), card=(16, 20, 72),
+                     chip=GS_GOLD, chip_ink=(30, 20, 6), pill=(20, 24, 80), pill_ink=(255, 255, 255), dot=GS_GOLD,
+                     dot_off=(56, 54, 120), accent=GS_GOLD, bg_fn=_gs_bg, card_fn=_gs_card, tile_fn=_gs_tile,
+                     badge_fn=_gs_badge, dark=True, pointy=True),
+    "editorial": dict(bg=(252, 251, 248), ink=ED_INK, soft=(120, 124, 138), shadow=(30, 30, 40), card=(255, 255, 255),
+                      chip=ED_INK, chip_ink=(255, 255, 255), pill=(240, 242, 248), dot=ED_INK, dot_off=(222, 224, 230),
+                      accent=ED_ACCENT, bg_fn=_ed_bg, card_fn=_ed_card, tile_fn=_ed_tile, badge_fn=_ed_badge),
+    "navy": dict(bg=(14, 30, 68), ink=CN_NAVY, foot_ink=(255, 255, 255), soft=(176, 190, 220), shadow=(0, 0, 0),
+                 card=(255, 255, 255), chip=CN_GOLD, chip_ink=CN_NAVY, pill=(255, 255, 255), pill_ink=CN_NAVY,
+                 dot=CN_GOLD, dot_off=(52, 72, 120), accent=CN_GOLD, bg_fn=_cn_bg, card_fn=_cn_card, tile_fn=_cn_tile,
+                 badge_fn=_cn_badge, dark=True),
+})
 
 
 # ---------------------------------------------------------------- questions in, pictures out

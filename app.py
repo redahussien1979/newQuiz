@@ -1343,7 +1343,8 @@ def wire_batch(xl, pv, fields, m_qs, m_narr, m_title):
 
 
 # ------------------------------------------------------------------ 🖼️ Quiz Images (its own tab)
-QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark")]
+QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Islamic", "islamic"), ("Exam paper", "exam"),
+              ("Game Show", "gameshow"), ("Editorial", "editorial"), ("Corporate Navy", "navy")]
 QI_LANGS = [("Automatic (by the question)", "auto"), ("Arabic", "ar"), ("English", "en")]
 QI_HELP = """**One picture per question: the question and its options** (no answer, no timer), for Facebook / Instagram
 posts and Stories. This tab is separate from the videos: it has its own questions and settings.
