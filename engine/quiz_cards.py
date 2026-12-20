@@ -1,13 +1,15 @@
-"""🖼️ Images (Multiple Choice): a still picture of one question and its options, drawn for reading — big, clear
-type on clean cards (not a frame of the video). Design "Premium": soft paper background with two blurred colour
+"""🖼️ Quiz Images tab: a still picture of one question and its options (no answer), drawn for reading — big, clear
+type on clean cards. Independent of the videos: its own questions (Excel sheet or text) and settings. Design "Premium": soft paper background with two blurred colour
 glows, a white question card with a numbered badge, one white card per option with a coloured letter tile.
 One text size for the question and ONE size for all its options (the biggest that fits), every element placed by
 its ink, the whole block centred between the header and the footer."""
 from PIL import Image, ImageDraw, ImageFilter
 
+import os
+
 from . import core
 from .core import text_img
-from .strings import S
+from .strings import S, level_key
 
 _widths = {}
 
@@ -190,11 +192,16 @@ def _fit_options(opts, max_w, top=70):
 HEADER_PARTS = [("Question number (Question 1 of 5)", "count"), ("Difficulty", "level"), ("Progress bars", "progress")]
 
 
-def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress")):
+def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress"),
+                  cta=None):
     """One picture of question i (0-based) of n with its options, no answer. size = "story" 1080x1920,
     "facebook" 1080x1350 (4:5 feed post) or "square" 1080x1080. Long text: the question wraps to as many as 8
     balanced lines, long options to 2, and both shrink together until the whole block fits the page.
-    header = the top parts to show (HEADER_PARTS keys); a part left out gives its room to the question block."""
+    header = the top parts to show (HEADER_PARTS keys); a part left out gives its room to the question block.
+    lang "auto" = Arabic when the question has Arabic letters; cta = the bottom line (None = the default one)."""
+    if lang == "auto":
+        lang = "ar" if core.is_rtl(q["q"]) else "en"
+    cta = CTA.get(lang, CTA["en"]) if cta is None else str(cta).strip()
     H = SIZES.get(size, SIZES["story"])[1]
     tall = H >= 1600
     lk = LOOKS.get(look, LOOKS["light"])
@@ -234,14 +241,21 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
         x += im.width + gap_r
     y_end = y_chip + ch if row else (y_chip - (40 if tall else 30))  # bottom of the header so far
     if "progress" in header:
-        gap, dw = 14, 52
         y_bars = y_end + (30 if tall else 20) if row else y_chip
-        x = (W - (n * dw + (n - 1) * gap)) // 2
-        for k in range(n):
-            kk = (n - 1 - k) if rtl else k
-            on = kk <= i
-            bar = _rrect(dw, 10, 5, (TILES[i % 4] if kk == i else lk["dot"]) if on else lk["dot_off"])
-            frame.alpha_composite(bar, (x + k * (dw + gap), y_bars))
+        gap, dw = 14, 52
+        if n * dw + (n - 1) * gap <= W - 2 * X0 - 160:  # one bar per question
+            x = (W - (n * dw + (n - 1) * gap)) // 2
+            for k in range(n):
+                kk = (n - 1 - k) if rtl else k
+                on = kk <= i
+                bar = _rrect(dw, 10, 5, (TILES[i % 4] if kk == i else lk["dot"]) if on else lk["dot_off"])
+                frame.alpha_composite(bar, (x + k * (dw + gap), y_bars))
+        else:  # too many questions for bars: one slim line, filled up to this question (from the right in Arabic)
+            lw = 600
+            x = (W - lw) // 2
+            frame.alpha_composite(_rrect(lw, 10, 5, lk["dot_off"]), (x, y_bars))
+            fw = max(10, round(lw * (i + 1) / n))
+            frame.alpha_composite(_rrect(fw, 10, 5, TILES[i % 4]), (x + lw - fw if rtl else x, y_bars))
         y_end = y_bars + 10
     y_bars = y_end - 10  # the block below starts from here
 
@@ -348,7 +362,7 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
 
     # ---- footer: call to answer + handle (square: on one line)
     if square:
-        parts = [_line(CTA.get(lang, CTA["en"]), 32, lk["soft"], "Bold")]
+        parts = [_line(cta, 32, lk["soft"], "Bold")] if cta else []
         if handle:
             parts.append(_line(handle, 30, lk["ink"], "Bold"))
         if rtl:
@@ -363,10 +377,65 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
                                               fill=lk["soft"] + (255,))
                 x += sep
         return frame.convert("RGB")
-    cta = _t(CTA.get(lang, CTA["en"]), 40 if tall else 34, lk["soft"], "Bold")
+    ct = _t(cta, 40 if tall else 34, lk["soft"], "Bold") if cta else None
     ht = _t(handle, 34 if tall else 30, lk["ink"], "Bold") if handle else None
-    fy = H - (200 if tall else 112) if ht else H - (170 if tall else 92)
-    frame.alpha_composite(cta, ((W - cta.width) // 2, fy))
-    if ht:
-        frame.alpha_composite(ht, ((W - ht.width) // 2, fy + cta.height + (24 if tall else 16)))
+    if ct and ht:
+        fy = H - (200 if tall else 112)
+        frame.alpha_composite(ct, ((W - ct.width) // 2, fy))
+        frame.alpha_composite(ht, ((W - ht.width) // 2, fy + ct.height + (24 if tall else 16)))
+    elif ct or ht:
+        one = ct or ht
+        frame.alpha_composite(one, ((W - one.width) // 2, H - (150 if tall else 80) - one.height // 2))
     return frame.convert("RGB")
+
+
+# ---------------------------------------------------------------- questions in, pictures out
+EXAMPLE = ("كم عدد عظام جسم الإنسان البالغ؟\n186\n206\n226\n306\n! easy\n\n"
+           "ما أكبر كوكب في المجموعة الشمسية؟\nزحل\nنبتون\nالمشتري\n! medium\n\n"
+           "في أي مدينة تأسست جامعة القرويين؟\nالقيروان\nبغداد\nالقاهرة\nفاس\n! medium\n\n"
+           "ما الفلز السائل في درجة حرارة الغرفة؟\nالزئبق\nالرصاص\nالصوديوم\n! hard\n\n"
+           "كم يستغرق ضوء الشمس ليصل إلى الأرض؟\nنحو 30 ثانية\nنحو 8 دقائق\nنحو ساعة\nنحو يوم كامل\n! easy")
+
+
+def parse_text(text):
+    """Questions typed in the tab: blocks split by an empty line — question line, then 2-4 option lines, optional
+    '! easy|medium|hard' (or سهل / متوسط / صعب). A '*' (correct mark) and '>' explanation lines are allowed and
+    ignored: no answer is shown. Returns (items, problems)."""
+    items, problems = [], []
+    blocks = [b for b in str(text or "").replace("\r", "").split("\n\n") if b.strip()]
+    for n, block in enumerate(blocks, 1):
+        lines = [l.strip() for l in block.split("\n") if l.strip()]
+        level = None
+        for l in lines:
+            if l.startswith("!"):
+                try:
+                    level = level_key(l[1:])
+                except ValueError as e:
+                    problems.append(f"Question {n}: {e} — shown without a difficulty")
+        lines = [l for l in lines if not l.startswith((">", "»", "!"))]
+        opts = [o.strip("*").strip() for o in lines[1:]]
+        opts = [o for o in opts if o]
+        if not lines or len(opts) < 2:
+            problems.append(f"Question {n}: write the question, then 2-4 options on separate lines — skipped")
+            continue
+        if len(opts) > 4:
+            problems.append(f"Question {n}: only the first 4 options are used")
+        items.append(dict(q=lines[0], opts=opts[:4], level=level))
+    return items, problems
+
+
+def make_images(items, out_dir, progress=None, **opts):
+    """One PNG per question (q01.png …, numbered across all the questions), drawn by draw_question(**opts).
+    Returns the file paths in order."""
+    os.makedirs(out_dir, exist_ok=True)
+    n = len(items)
+    digits = max(2, len(str(n)))
+    paths = []
+    for i, q in enumerate(items):
+        core.check_stop()
+        path = os.path.join(out_dir, f"q{i + 1:0{digits}d}.png")
+        draw_question(q, i, n, **opts).save(path)
+        paths.append(path)
+        if progress:
+            progress((i + 1) / n)
+    return paths

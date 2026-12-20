@@ -24,17 +24,17 @@ for _k in ("NO_PROXY", "no_proxy"):
 import gradio as gr  # noqa: E402
 
 from engine.audio import INTRO_SOUNDS, MOODS, TICK_SOUNDS, sound_demo
-from engine.core import COLOR_NAMES, THEME_NAMES, RenderStopped, check_stop, set_stop_check
+from engine.core import COLOR_NAMES, THEME_NAMES, RenderStopped, check_stop, set_font, set_stop_check
 from engine.icons import ICON_NAMES
 from engine.mcq_styles import STYLE_NAMES
 from engine.timers import TIMER_FX, TIMER_NAMES
-from engine.render import render_clip, render_cover, render_quiz_images, render_still, render_video
+from engine.render import render_clip, render_cover, render_still, render_video
 from engine.templates import TEMPLATES
 from engine.header_fx import NUMBER_STYLES
 from engine.layouts import LAYOUT_NAMES
 from engine.quiz_fx import FX_KEYS, FX_OPTIONS
 from engine.templates.mcq import HEADER_STYLES, TITLE_STYLES, narration_report, parse_questions
-from engine.quiz_cards import HEADER_PARTS, SIZE_CHOICES
+from engine import quiz_cards
 from engine.templates.vocab import GROUP_CHOICES, GROUPS, PACES, TYPE_CHOICES, add_item, clips_report, to_word_cards
 from engine.templates.vocab import LIST_STYLES as VC_LIST_STYLES
 from engine.templates.vocab import TITLE_STYLES as VC_TITLE_STYLES
@@ -1342,45 +1342,135 @@ def wire_batch(xl, pv, fields, m_qs, m_narr, m_title):
                 **_progress_on(dep, pv["vid"]))
 
 
-# ------------------------------------------------------------------ Multiple Choice -> pictures
-QUIZ_IMG_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Video style (1080×1920 only)", "video")]
+# ------------------------------------------------------------------ 🖼️ Quiz Images (its own tab)
+QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark")]
+QI_LANGS = [("Automatic (by the question)", "auto"), ("Arabic", "ar"), ("English", "en")]
+QI_HELP = """**One picture per question: the question and its options** (no answer, no timer), for Facebook / Instagram
+posts and Stories. This tab is separate from the videos: it has its own questions and settings.
+Upload an **Excel sheet** (the same template as Multiple Choice → 📊 Excel batch; the Correct column is not needed) or
+**type the questions**. The pictures are numbered across all the questions: q01.png, q02.png …"""
 
 
 def quiz_images_tab():
-    gr.Markdown("Save every question of this quiz as a picture: the question and its options, without the timer "
-                "or the answer. **Premium** = big, clear type on clean cards (long text wraps and shrinks to fit). "
-                "**Video style** = a frame of the video in its own layout. Language, font and handle come from "
-                "the project.")
-    with gr.Row():
-        size = gr.Dropdown(SIZE_CHOICES, value="facebook", label="Size")
-        design = gr.Dropdown(QUIZ_IMG_DESIGNS, value="light", label="Design")
-    header = gr.CheckboxGroup(HEADER_PARTS, value=[k for _, k in HEADER_PARTS], label="Show at the top",
-                              info="Untick what you don't want: its room goes to the question and options "
-                                   "(Premium designs).")
-    go = gr.Button("🖼️ Make the pictures", variant="primary")
-    info = gr.Markdown()
-    gal = gr.Gallery(label="Pictures", columns=4, height=420, visible=False, object_fit="contain")
-    zp = gr.DownloadButton("📦 Download all pictures (.zip)", visible=False, variant="primary")
-    return dict(size=size, design=design, header=header, go=go, info=info, gal=gal, zip=zp)
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=3, min_width=420):
+            gr.Markdown(QI_HELP)
+            with gr.Tabs():
+                with gr.Tab("📊 Excel sheet"):
+                    with gr.Column(elem_classes="pane"):
+                        with gr.Row(equal_height=True):
+                            sheet = gr.File(type="filepath", file_types=[".xlsx", ".xlsm", ".csv"],
+                                            label="Questions sheet (.xlsx or .csv)", height=120)
+                            tpl = _template_path()
+                            gr.DownloadButton("⬇️ Excel template", value=tpl, visible=bool(tpl), size="sm",
+                                              min_width=130, scale=0)
+                        tab, start, count = sheet_controls("questions")
+                with gr.Tab("📝 Type questions"):
+                    with gr.Column(elem_classes="pane"):
+                        text = gr.Textbox(value=quiz_cards.EXAMPLE, lines=12, max_lines=60, rtl=True,
+                                          label="Questions (used when no sheet is uploaded)",
+                                          info="Question line, then 2-4 option lines. Optional difficulty line: "
+                                               "! easy / ! medium / ! hard (or ! سهل / ! متوسط / ! صعب). Leave an "
+                                               "EMPTY line between questions. Any number of questions.")
+                with gr.Tab("🎨 Design"):
+                    with gr.Column(elem_classes="pane"):
+                        with gr.Row():
+                            size = gr.Dropdown(quiz_cards.SIZE_CHOICES, value="facebook", label="Size")
+                            design = gr.Dropdown(QI_DESIGNS, value="light", label="Design")
+                            lang = gr.Dropdown(QI_LANGS, value="auto", label="Language",
+                                               info="Right-to-left, letters أ ب ج د and wording")
+                        header = gr.CheckboxGroup(quiz_cards.HEADER_PARTS, value=[k for _, k in quiz_cards.HEADER_PARTS],
+                                                  label="Show at the top",
+                                                  info="Untick what you don't want: its room goes to the question "
+                                                       "and options. Many questions = one slim progress line.")
+                        font = gr.Dropdown(fontlib.choices(), value="", allow_custom_value=True, label="Font",
+                                           info="Cairo is the default.")
+                        with gr.Row():
+                            handle = gr.Textbox(value="@Ma3loomaFast", label="Handle (bottom)",
+                                                placeholder="empty = none")
+                            cta = gr.Textbox(value="", rtl=True, label="Bottom line",
+                                             placeholder="اكتب إجابتك في التعليقات",
+                                             info="Empty = the usual line in the question's language; one space "
+                                                  "= no line")
+            source = gr.Markdown("**5 questions** from the typed questions")
+            go = gr.Button("🖼️ Make all the pictures", variant="primary")
+            info = gr.Markdown()
+            gal = gr.Gallery(label="Pictures", columns=4, height=420, visible=False, object_fit="contain")
+            zp = gr.DownloadButton("📦 Download all pictures (.zip)", visible=False, variant="primary")
+        with gr.Column(scale=2, min_width=340, elem_classes="preview-col"):
+            gr.Markdown("**🖼️ Preview** — redrawn on every change")
+            first, _ = quiz_cards.parse_text(quiz_cards.EXAMPLE)
+            try:
+                pic0 = quiz_cards.draw_question(first[0], 0, len(first), handle="@Ma3loomaFast", size="facebook")
+            except Exception:
+                pic0 = None
+            img = gr.Image(value=pic0, type="pil", format="png", height=POST_H, show_label=False, interactive=False)
+            pick = gr.Slider(1, 5, value=1, step=1, label="Question #")
+            pinfo = gr.Markdown(elem_classes="info-line")
+    return dict(sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
+                header=header, font=font, handle=handle, cta=cta, source=source, go=go, info=info, gal=gal, zip=zp,
+                img=img, pick=pick, pinfo=pinfo)
 
 
-def wire_quiz_images(ui, fields):
-    def make(size, design, header, *vals, progress=gr.Progress()):
+def _qi_items(sheet, tab, start, count, text):
+    """The tab's questions: the sheet when one is uploaded, else the typed text. Returns (items, note)."""
+    if sheet:
+        items, problems = batch.load_sheet(sheet, (), "", tab, start, count, need_correct=False)
+        where = "the Excel sheet" + (f" (tab {tab})" if tab else "")
+    else:
+        items, problems = quiz_cards.parse_text(text)
+        where = "the typed questions"
+    if not items:
+        raise ValueError("No questions found in " + where + (": " + problems[0] if problems else "."))
+    note = f"**{len(items)} question{'s' if len(items) != 1 else ''}** from {where}"
+    if problems:
+        note += f" · ⚠️ {len(problems)} problem{'s' if len(problems) != 1 else ''}: " + "; ".join(problems[:3])
+    return items, note
+
+
+def _qi_opts(size, design, lang, header, handle, cta):
+    return dict(lang=lang, handle=str(handle or "").strip(), look=design, size=size, header=header or [],
+                cta=None if cta == "" else cta)
+
+
+def wire_quiz_images(ui):
+    src = [ui["sheet"], ui["tab"], ui["start"], ui["count"], ui["text"]]
+    look = [ui["size"], ui["design"], ui["lang"], ui["header"], ui["handle"], ui["cta"], ui["font"]]
+
+    def preview(k, sheet, tab, start, count, text, size, design, lang, header, handle, cta, font):
         try:
-            progress(0, desc="Drawing the pictures…")
+            items, note = _qi_items(sheet, tab, start, count, text)
+            n = len(items)
+            k = max(1, min(int(k or 1), n))
+            set_font(font)
+            pic = quiz_cards.draw_question(items[k - 1], k - 1, n, **_qi_opts(size, design, lang, header, handle, cta))
+        except Exception as e:
+            return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update()
+        w, h = quiz_cards.SIZES[size]
+        return pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {w}×{h}", note
+
+    def make(sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, progress=gr.Progress()):
+        try:
+            items, note = _qi_items(sheet, tab, start, count, text)
+            set_font(font)
             out_dir = os.path.join(OUT_DIR, f"quiz_images_{_stamp()}")
-            paths = render_quiz_images(values_to_project("mcq", vals), out_dir, design, size, header or [])
+            paths = quiz_cards.make_images(items, out_dir, lambda x: progress(x, desc="Drawing the pictures…"),
+                                           **_qi_opts(size, design, lang, header, handle, cta))
             path = os.path.join(out_dir, os.path.basename(out_dir) + ".zip")
             with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:  # PNG is already compressed
                 for p in paths:
                     z.write(p, os.path.basename(p))
         except Exception as e:
             raise gr.Error(_msg(e))
-        note = " (Video style is always 1080×1920)" if design == "video" and size != "story" else ""
         return (gr.update(value=paths, visible=True), gr.update(value=path, visible=True),
-                f"✅ **{len(paths)} pictures** saved in `{_where(out_dir)}`{note}")
+                f"✅ **{len(paths)} pictures** saved in `{_where(out_dir)}`")
 
-    ui["go"].click(make, [ui["size"], ui["design"], ui["header"]] + fields, [ui["gal"], ui["zip"], ui["info"]])
+    ui["sheet"].change(fill_tabs, ui["sheet"], ui["tab"])
+    # the slider by .input (the user's moves only): preview() sets its maximum, which must not call it again
+    gr.on(triggers=[ui["pick"].input] + [c.change for c in src + look], fn=preview, inputs=[ui["pick"]] + src + look,
+          outputs=[ui["img"], ui["pick"], ui["pinfo"], ui["source"]], trigger_mode="always_last",
+          show_progress="hidden")
+    ui["go"].click(make, src + look, [ui["gal"], ui["zip"], ui["info"]])
 
 
 # ------------------------------------------------------------------ Excel batch (Timeline Collision)
@@ -4273,9 +4363,6 @@ def build_ui():
                         with gr.Tab("📊 Excel batch"):
                             with gr.Column(elem_classes="pane"):
                                 xl = batch_tab()
-                        with gr.Tab("🖼️ Images"):
-                            with gr.Column(elem_classes="pane"):
-                                mq_img = quiz_images_tab()
                         mq_st = style_tab()
                         mq_end = ending_tab(COUNT_NOTE)
                     mq_fields = shared_fields(mq_st, mq_end) + [m_title, m_sub, m_qs, m_think, m_rev, m_acc, m_style,
@@ -4287,7 +4374,6 @@ def build_ui():
             gr.on(triggers=[m_narr.change, m_qs.change], fn=narration_report, inputs=[m_narr, m_qs],
                   outputs=m_narr_info, trigger_mode="always_last", show_progress="hidden")
             wire_batch(xl, mq_pv, mq_fields, m_qs, m_narr, m_title)
-            wire_quiz_images(mq_img, mq_fields)
 
             def theme_follows(style, colors):
                 """Picking a Theme should visibly change the video: switch the style to Theme colours."""
@@ -4298,6 +4384,9 @@ def build_ui():
                 return gr.update()
             # .select = only when the user picks a theme (not when an example or project is loaded)
             mq_st["theme"].select(theme_follows, [m_style, m_colors], m_colors, show_progress="hidden")
+
+        with gr.Tab("🖼️ Quiz Images"):
+            wire_quiz_images(quiz_images_tab())
 
         with gr.Tab("🔤 English Words"):
             with gr.Row(equal_height=False):
