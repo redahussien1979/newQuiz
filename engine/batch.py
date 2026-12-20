@@ -189,8 +189,9 @@ def _clean_option(o):
     return o, star
 
 
-def parse_rows(rows, finder=None):
-    """Turn sheet rows into questions. Returns (items, problems). Bad rows are skipped and reported."""
+def parse_rows(rows, finder=None, need_correct=True):
+    """Turn sheet rows into questions. Returns (items, problems). Bad rows are skipped and reported.
+    need_correct=False (🖼️ Quiz Images: no answer is shown): a row without a known correct option is kept."""
     finder = finder or AudioFinder()
     rows = [r for r in rows if any(c.strip() for c in r)]
     if not rows:
@@ -239,7 +240,7 @@ def parse_rows(rows, finder=None):
                         break
         elif stars.count(True) == 1:
             correct = stars.index(True)
-        if correct is None:
+        if correct is None and need_correct:
             problems.append(f"{where}: can't tell which option is correct "
                             f"({'“' + key + '”' if key else 'Correct column is empty'}) — skipped")
             continue
@@ -265,9 +266,9 @@ def parse_rows(rows, finder=None):
     return items, problems
 
 
-def load_sheet(path, uploads=(), folder="", sheet=None, start=1, count=0):
+def load_sheet(path, uploads=(), folder="", sheet=None, start=1, count=0, need_correct=True):
     """Questions of one tab; only questions start..start+count-1 are kept (count 0 = all from start)."""
-    all_items, problems = parse_rows(read_table(path, sheet), AudioFinder(uploads, folder))
+    all_items, problems = parse_rows(read_table(path, sheet), AudioFinder(uploads, folder), need_correct)
     items = pick(all_items, start, count)
     return items, pick_problems(problems, all_items, items)
 
