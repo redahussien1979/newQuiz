@@ -103,7 +103,7 @@ def _shadow(frame, x, y, w, h, r, col, alpha, blur, dy):
     frame.alpha_composite(sh, (int(x - pad), int(y - pad + dy)))
 
 
-def _card(frame, x, y, w, h, r, lk, light, kind="opt"):
+def _card(frame, x, y, w, h, r, lk, light, kind="opt", k=0):
     if light:  # two shadows: a soft wide one + a tight contact one
         _shadow(frame, x, y, w, h, r, lk["shadow"], 46, 34, 22)
         _shadow(frame, x, y, w, h, r, lk["shadow"], 30, 6, 4)
@@ -240,13 +240,14 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
         row.append((chip, False))
     if "level" in header and q.get("level"):
         col = LEVEL_COLS[q["level"]]
-        lt, lb = _line(L["levels"][q["level"]], fs - 4, lk.get("pill_ink", lk["ink"]), "Bold")
+        ls_ = fs  # the difficulty word: as big as the chip's text
+        lt, lb = _line(L["levels"][q["level"]], ls_, lk.get("pill_ink", lk["ink"]), "Bold")
         dot = 18
         lw = lt.width + dot + 70
         pill = _rrect(lw, ch, ch // 2, lk.get("pill", lk["card"]))
         dx = (lw - 28 - dot) if rtl else 28
         ImageDraw.Draw(pill).ellipse([dx, (ch - dot) // 2, dx + dot, (ch + dot) // 2], fill=col + (255,))
-        pill.alpha_composite(lt, (26 if rtl else 28 + dot + 14, ch // 2 + int((fs - 4) * 0.36) - lb))
+        pill.alpha_composite(lt, (26 if rtl else 28 + dot + 14, ch // 2 + int(ls_ * 0.36) - lb))
         row.append((pill, True))
     if rtl:
         row = row[::-1]  # drawn left to right: the chip (read first) on the right
@@ -281,7 +282,7 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     square = H < 1200
     badge = 116 if tall else 96
     TOP = y_bars + 10 + (90 if tall else 34) + badge // 2
-    BOT = H - (250 if tall else 100 if square else 150)
+    BOT = H - (250 if tall else 100 if square else 150) - lk.get("foot_lift", 0) - lk.get("below", 0)
     avail = BOT - TOP
 
     pad_top, pad_bot = (100, 80) if tall else (76, 54) if not square else (68, 44)  # the number badge sits in the top padding
@@ -352,7 +353,7 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
             cx0, cy0 = X0 + col_k * (cw_ + gap_o), y + (0 if k < 2 else opt_h[0] + gap_o)
         else:
             cx0, cy0 = X0, y
-        hook("card_fn", _card)(lay, cx0, cy0, cw_, h, min(40, h // 3), lk, light, "opt")
+        hook("card_fn", _card)(lay, cx0, cy0, cw_, h, min(40, h // 3), lk, light, "opt", k)
         tile = min(tile_max, h - 36)
         inset = 24 + (int(h * 0.3) if lk.get("pointy") else 0)  # bars with pointed ends: the tile clears the point
         tx = (cx0 + cw_ - inset - tile) if rtl else (cx0 + inset)
@@ -380,7 +381,7 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     # ---- footer: call to answer + handle (square: on one line); `foot_lift` keeps it clear of a page frame
     lift = lk.get("foot_lift", 0)
     if square:
-        parts = [_line(cta, 32, lk["soft"], "Bold")] if cta else []
+        parts = [_line(cta, 36, lk["soft"], "Bold")] if cta else []
         if handle:
             parts.append(_line(handle, 30, lk.get("foot_ink", lk["ink"]), "Bold"))
         if rtl:
@@ -395,7 +396,7 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
                                               fill=lk["soft"] + (255,))
                 x += sep
         return frame.convert("RGB")
-    ct = _t(cta, 40 if tall else 34, lk["soft"], "Bold") if cta else None
+    ct = _t(cta, 46 if tall else 38, lk["soft"], "Bold") if cta else None
     ht = _t(handle, 34 if tall else 30, lk.get("foot_ink", lk["ink"]), "Bold") if handle else None
     if ct and ht:
         fy = H - (200 if tall else 112) - lift
@@ -479,7 +480,7 @@ def _isl_frame(frame, lk, H):
         frame.alpha_composite(s, (x - 17, y - 17))
 
 
-def _isl_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+def _isl_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
     _shadow(lay, x, y, w, h, r, (0, 0, 0), 120, 22, 12)
     lay.alpha_composite(_rrect(w, h, r, (8, 58, 48) if kind == "q" else (7, 50, 42)), (int(x), int(y)))
     lay.alpha_composite(_outline(w, h, r, GOLD, 3 if kind == "q" else 2), (int(x), int(y)))
@@ -496,42 +497,6 @@ def _isl_badge(lay, x, y, d, i, lk):
     _shadow(lay, x, y, d, d, d // 2, (0, 0, 0), 140, 12, 6)
     lay.alpha_composite(_star8(d, GOLD), (x, y))
     _letter_in(lay, x, y, d, str(i + 1), (6, 44, 38), 0.42)
-
-
-# ---- Exam paper: ruled paper, ink bubbles, red marking
-NAVY_INK, RED_INK = (28, 36, 78), (200, 48, 44)
-
-
-def _exam_bg(lk, light, H):
-    bg = Image.new("RGBA", (W, H), (251, 249, 241, 255))
-    d = ImageDraw.Draw(bg)
-    for yy in range(140, H, 58):
-        d.line([(0, yy), (W, yy)], fill=(150, 185, 225, 255), width=2)
-    d.line([(W - 80, 0), (W - 80, H)], fill=(225, 120, 120, 255), width=2)
-    d.line([(80, 0), (80, H)], fill=(225, 120, 120, 255), width=2)
-    for yy in (H // 5, H // 2, H * 4 // 5):  # punched holes
-        d.ellipse([28, yy - 16, 60, yy + 16], fill=(222, 216, 200, 255))
-    return bg
-
-
-def _exam_card(lay, x, y, w, h, r, lk, light, kind="opt"):
-    if kind == "q":  # the question on a clean white slip
-        _shadow(lay, x, y, w, h, 10, (60, 50, 30), 40, 10, 5)
-        lay.alpha_composite(_rrect(w, h, 10, (255, 255, 255)), (int(x), int(y)))
-        lay.alpha_composite(_outline(w, h, 10, NAVY_INK, 2, 160), (int(x), int(y)))
-    else:  # an answer line: white band with a thin ink rule under it
-        lay.alpha_composite(_rrect(w, h, 10, (255, 255, 255)), (int(x), int(y)))
-        lay.alpha_composite(_outline(w, h, 10, (190, 196, 214), 2), (int(x), int(y)))
-
-
-def _exam_tile(lay, x, y, s, k, letter, lk):
-    lay.alpha_composite(_ring(s, NAVY_INK, max(3, s // 22), (255, 255, 255)), (x, y))
-    _letter_in(lay, x, y, s, letter, NAVY_INK, 0.5)
-
-
-def _exam_badge(lay, x, y, d, i, lk):
-    lay.alpha_composite(_ring(d, RED_INK, 5, (255, 255, 255)), (x, y))
-    _letter_in(lay, x, y, d, str(i + 1), RED_INK, 0.46)
 
 
 # ---- Game show: stage with light rays, gold-edged bars with pointed ends
@@ -566,7 +531,7 @@ def _hex_bar(w, h, fill, edge, width):
     return big.resize((w, h), Image.LANCZOS)
 
 
-def _gs_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+def _gs_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
     glow = Image.new("RGBA", (w + 80, h + 80), (0, 0, 0, 0))
     ImageDraw.Draw(glow).rounded_rectangle([40, 40, w + 40, h + 40], 24, fill=GS_GOLD + (60 if kind == "q" else 30,))
     lay.alpha_composite(glow.filter(ImageFilter.GaussianBlur(16)), (int(x) - 40, int(y) - 40))
@@ -601,7 +566,7 @@ def _ed_bg(lk, light, H):
     return bg
 
 
-def _ed_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+def _ed_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
     if kind == "q":  # no box: a short accent rule under the question
         lay.alpha_composite(_rrect(140, 8, 4, ED_ACCENT), (int(x + w / 2 - 70), int(y + h - 12)))
     else:
@@ -633,7 +598,7 @@ def _cn_bg(lk, light, H):
     return bg
 
 
-def _cn_card(lay, x, y, w, h, r, lk, light, kind="opt"):
+def _cn_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
     _shadow(lay, x, y, w, h, r, (0, 0, 0), 110, 26, 14)
     lay.alpha_composite(_rrect(w, h, min(r, 28), (255, 255, 255)), (int(x), int(y)))
     if kind == "q":
@@ -651,14 +616,144 @@ def _cn_badge(lay, x, y, d, i, lk):
     _letter_in(lay, x, y, d, str(i + 1), CN_NAVY, 0.46)
 
 
+# ---- Bold Band: magazine look — the question on a full-width colour band, white answer rows
+BAND, BAND_DEEP, BAND_INK = (232, 69, 60), (188, 44, 38), (20, 22, 32)
+
+
+def _band_bg(lk, light, H):
+    bg = Image.new("RGBA", (W, H), (247, 246, 243, 255))
+    d = ImageDraw.Draw(bg)
+    d.rectangle([0, 0, W, 10], fill=BAND + (255,))
+    return bg
+
+
+def _band_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
+    if kind == "q":  # bleeds to both edges of the page
+        band = _gradient(int(h), BAND, BAND_DEEP).resize((W, int(h)))
+        lay.alpha_composite(band, (0, int(y)))
+        ImageDraw.Draw(lay).rectangle([0, int(y + h) - 8, W, int(y + h)], fill=BAND_INK + (255,))
+    else:
+        _shadow(lay, x, y, w, h, 8, (30, 30, 40), 34, 10, 6)
+        lay.alpha_composite(_rrect(w, h, 8, (255, 255, 255)), (int(x), int(y)))
+
+
+def _band_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_rrect(s, s, 6, BAND_INK), (x, y))
+    _letter_in(lay, x, y, s, letter, (255, 255, 255), 0.54)
+
+
+def _band_badge(lay, x, y, d, i, lk):
+    lay.alpha_composite(_rrect(d, d, 8, BAND_INK), (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), (255, 255, 255), 0.5)
+
+
+# ---- Mesh: soft multicolour mesh gradient (product-site look), crisp white cards
+MESH_INK, MESH_ACC = (22, 24, 48), (99, 76, 255)
+
+
+def _mesh_bg(lk, light, H):
+    small = Image.new("RGBA", (W // 6, H // 6), (246, 240, 255, 255))
+    d = ImageDraw.Draw(small)
+    w, h = W // 6, H // 6
+    for (cx, cy, r, col) in ((0.15, 0.08, 0.75, (255, 190, 160)), (0.95, 0.15, 0.7, (168, 150, 255)),
+                             (0.05, 0.75, 0.7, (150, 210, 255)), (0.9, 0.9, 0.75, (255, 170, 210))):
+        d.ellipse([w * cx - w * r / 2, h * cy - w * r / 2, w * cx + w * r / 2, h * cy + w * r / 2], fill=col + (255,))
+    return small.filter(ImageFilter.GaussianBlur(22)).resize((W, H), Image.BICUBIC)
+
+
+def _mesh_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
+    _shadow(lay, x, y, w, h, r, (60, 40, 120), 50 if kind == "q" else 34, 30, 16)
+    lay.alpha_composite(_rrect(w, h, r, (255, 255, 255)), (int(x), int(y)))
+
+
+def _mesh_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_circle(s, MESH_INK), (x, y))
+    _letter_in(lay, x, y, s, letter, (255, 255, 255), 0.5)
+
+
+def _mesh_badge(lay, x, y, d, i, lk):
+    _shadow(lay, x, y, d, d, d // 2, MESH_ACC, 110, 14, 8)
+    lay.alpha_composite(_circle(d, (255, 255, 255)), (x, y))
+    lay.alpha_composite(_circle(d - 14, MESH_ACC), (x + 7, y + 7))
+    _letter_in(lay, x, y, d, str(i + 1), (255, 255, 255), 0.46)
+
+
+# ---- Quiz app: coloured 3D buttons (pressed-key depth), like the big quiz apps
+APP_BG, APP_INK = (245, 246, 250), (24, 26, 44)
+APP_COLS = [(229, 72, 77), (36, 120, 240), (245, 166, 35), (39, 174, 96)]
+
+
+def _shade(c, k=0.72):
+    return tuple(int(v * k) for v in c)
+
+
+def _app_bg(lk, light, H):
+    bg = Image.new("RGBA", (W, H), APP_BG + (255,))
+    d = ImageDraw.Draw(bg)
+    for yy in range(28, H, 56):
+        for xx in range(28, W, 56):
+            d.ellipse([xx - 2, yy - 2, xx + 2, yy + 2], fill=(200, 204, 218, 255))
+    return bg
+
+
+def _app_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
+    depth = 12 if kind == "q" else 10
+    face, edge = ((255, 255, 255), (214, 218, 230)) if kind == "q" else (APP_COLS[k], _shade(APP_COLS[k]))
+    lay.alpha_composite(_rrect(w, h, min(r, 30), edge), (int(x), int(y) + depth))
+    lay.alpha_composite(_rrect(w, h, min(r, 30), face), (int(x), int(y)))
+
+
+def _app_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_circle(s, (255, 255, 255)), (x, y))
+    _letter_in(lay, x, y, s, letter, _shade(APP_COLS[k], 0.85), 0.5)
+
+
+def _app_badge(lay, x, y, d, i, lk):
+    lay.alpha_composite(_circle(d, (88, 70, 230)), (x, y + 8))
+    lay.alpha_composite(_circle(d, (124, 104, 255)), (x, y))
+    _letter_in(lay, x, y, d, str(i + 1), (255, 255, 255), 0.46)
+
+
+# ---- Luxury: warm sand paper, deep green ink, fine gold rules
+SAND, LUX_INK, LUX_GOLD = (241, 234, 221), (22, 52, 44), (176, 141, 70)
+
+
+def _lux_bg(lk, light, H):
+    bg = Image.new("RGBA", (W, H), SAND + (255,))
+    small = Image.new("RGBA", (W // 4, H // 4), (0, 0, 0, 0))
+    ImageDraw.Draw(small).ellipse([-40, -40, W // 4 + 40, H // 4 + 40], outline=(120, 90, 40, 40), width=30)
+    bg.alpha_composite(small.filter(ImageFilter.GaussianBlur(20)).resize((W, H), Image.BICUBIC))  # soft vignette
+    ImageDraw.Draw(bg).rectangle([24, 24, W - 24, H - 24], outline=LUX_GOLD + (200,), width=2)
+    return bg
+
+
+def _lux_card(lay, x, y, w, h, r, lk, light, kind="opt", k=0):
+    if kind == "q":
+        lay.alpha_composite(_rrect(w, h, 4, (250, 246, 238)), (int(x), int(y)))
+        lay.alpha_composite(_outline(w, h, 4, LUX_GOLD, 2), (int(x), int(y)))
+        lay.alpha_composite(_outline(w - 20, h - 20, 2, LUX_GOLD, 1, 150), (int(x) + 10, int(y) + 10))
+    else:
+        lay.alpha_composite(_rrect(w, h, 4, (250, 246, 238)), (int(x), int(y)))
+        lay.alpha_composite(_outline(w, h, 4, (205, 190, 160), 2), (int(x), int(y)))
+
+
+def _lux_tile(lay, x, y, s, k, letter, lk):
+    lay.alpha_composite(_circle(s, LUX_INK), (x, y))
+    lay.alpha_composite(_ring(s - 10, LUX_GOLD, 2), (x + 5, y + 5))
+    _letter_in(lay, x, y, s, letter, (240, 222, 180), 0.46)
+
+
+def _lux_badge(lay, x, y, d, i, lk):
+    lay.alpha_composite(_circle(d, LUX_INK), (x, y))
+    lay.alpha_composite(_ring(d - 12, LUX_GOLD, 2), (x + 6, y + 6))
+    _letter_in(lay, x, y, d, str(i + 1), (240, 222, 180), 0.42)
+
+
 LOOKS.update({
     "islamic": dict(bg=(5, 40, 34), ink=(250, 240, 212), soft=(206, 196, 150), shadow=(0, 0, 0), card=(8, 58, 48),
                     chip=GOLD, chip_ink=(6, 44, 38), pill=(8, 58, 48), pill_ink=(250, 240, 212), dot=GOLD,
                     dot_off=(30, 84, 70), accent=GOLD_HI, bg_fn=_isl_bg, over_fn=_isl_frame, card_fn=_isl_card,
                     tile_fn=_isl_tile, badge_fn=_isl_badge, dark=True, foot_lift=26),
-    "exam": dict(bg=(251, 249, 241), ink=NAVY_INK, soft=(110, 116, 140), shadow=(60, 50, 30), card=(255, 255, 255),
-                 chip=NAVY_INK, chip_ink=(255, 255, 255), dot=NAVY_INK, dot_off=(210, 212, 222), accent=RED_INK,
-                 bg_fn=_exam_bg, card_fn=_exam_card, tile_fn=_exam_tile, badge_fn=_exam_badge),
     "gameshow": dict(bg=(12, 10, 40), ink=(255, 255, 255), soft=(190, 186, 230), shadow=(0, 0, 0), card=(16, 20, 72),
                      chip=GS_GOLD, chip_ink=(30, 20, 6), pill=(20, 24, 80), pill_ink=(255, 255, 255), dot=GS_GOLD,
                      dot_off=(56, 54, 120), accent=GS_GOLD, bg_fn=_gs_bg, card_fn=_gs_card, tile_fn=_gs_tile,
@@ -670,6 +765,22 @@ LOOKS.update({
                  card=(255, 255, 255), chip=CN_GOLD, chip_ink=CN_NAVY, pill=(255, 255, 255), pill_ink=CN_NAVY,
                  dot=CN_GOLD, dot_off=(52, 72, 120), accent=CN_GOLD, bg_fn=_cn_bg, card_fn=_cn_card, tile_fn=_cn_tile,
                  badge_fn=_cn_badge, dark=True),
+    "band": dict(bg=(247, 246, 243), ink=(255, 255, 255), opt_ink=BAND_INK, foot_ink=BAND_INK, soft=(110, 112, 124),
+                 shadow=(30, 30, 40), card=(255, 255, 255), chip=BAND_INK, chip_ink=(255, 255, 255), pill=(255, 255, 255),
+                 pill_ink=BAND_INK, dot=BAND_INK, dot_off=(220, 220, 226), accent=BAND, bg_fn=_band_bg,
+                 card_fn=_band_card, tile_fn=_band_tile, badge_fn=_band_badge),
+    "mesh": dict(bg=(246, 240, 255), ink=MESH_INK, soft=(90, 84, 120), shadow=(60, 40, 120), card=(255, 255, 255),
+                 chip=MESH_INK, chip_ink=(255, 255, 255), pill=(255, 255, 255), dot=MESH_INK,
+                 dot_off=(255, 255, 255), accent=MESH_ACC, bg_fn=_mesh_bg, card_fn=_mesh_card, tile_fn=_mesh_tile,
+                 badge_fn=_mesh_badge),
+    "app": dict(bg=APP_BG, ink=APP_INK, opt_ink=(255, 255, 255), foot_ink=APP_INK, soft=(120, 124, 142),
+                shadow=(30, 30, 50), card=(255, 255, 255), chip=(124, 104, 255), chip_ink=(255, 255, 255),
+                pill=(255, 255, 255), dot=(124, 104, 255), dot_off=(214, 218, 230), accent=(124, 104, 255),
+                bg_fn=_app_bg, card_fn=_app_card, tile_fn=_app_tile, badge_fn=_app_badge, below=12),
+    "luxury": dict(bg=SAND, ink=LUX_INK, soft=(130, 112, 80), shadow=(80, 60, 30), card=(250, 246, 238),
+                   chip=LUX_INK, chip_ink=(240, 222, 180), pill=(250, 246, 238), pill_ink=LUX_INK, dot=LUX_INK,
+                   dot_off=(214, 202, 178), accent=LUX_GOLD, bg_fn=_lux_bg, card_fn=_lux_card, tile_fn=_lux_tile,
+                   badge_fn=_lux_badge, foot_lift=26),
 })
 
 
