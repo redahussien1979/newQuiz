@@ -33,7 +33,7 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   per question = question + options only (no answer, no timer), numbered across all the questions (`make_images` →
   q01.png … + zip in OUT_DIR/quiz_images_*); live preview of question # on the right (slider by `.input`: preview()
   sets its maximum). Settings: size (`SIZES` / `SIZE_CHOICES`: facebook 1080x1350 default, square 1080x1080, story
-  1080x1920), design (`LOOKS`: `light` / `dark` = Premium, `islamic` / `exam` / `gameshow` / `editorial` / `navy`), language (auto = by the question's letters), font (`set_font`), handle, bottom
+  1080x1920), design (`LOOKS`: `light` / `dark` = Premium, `islamic` / `gameshow` / `editorial` / `navy` / `band` / `mesh` / `app` / `luxury`; the user had Exam paper removed), language (auto = by the question's letters), font (`set_font`), handle, bottom
   line (`cta`: empty = `CTA` default, a space = none), `HEADER_PARTS` count / level / progress each optional (their
   room goes to the block; more questions than bars fit = one slim progress line). Premium design (`draw_question`):
   paper background with two blurred glows + dot grid, white question card with a number badge, option cards with
@@ -41,10 +41,11 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   set on baselines (`_line`); the option size is searched from big to small and the question gets the height left,
   best = max of min(question, 1.25 x option); square + 4 short options = 2 x 2 grid; still too tall = the block layer
   is scaled down. Other designs = a `LOOKS` entry with colours + hooks replacing a drawing step: `bg_fn`
-  (background), `card_fn(lay, x, y, w, h, r, lk, light, kind)` (kind "q" / "opt"), `tile_fn` (letter), `badge_fn`
+  (background), `card_fn(lay, x, y, w, h, r, lk, light, kind, k)` (kind "q" / "opt", k = option index: Quiz App colours), `tile_fn` (letter), `badge_fn`
   (number), `over_fn` (drawn over the page: Islamic frame); keys `accent` (badge / current progress), `opt_ink`,
   `foot_ink` (handle on a dark page with white cards), `pill` / `pill_ink`, `dark` (no light shadows), `pointy`
-  (Game Show bars: tile inset + less text room). Premium is unchanged by them (pixel-checked).
+  (Game Show bars: tile inset + less text room), `foot_lift` (footer up, clear of a page frame) and `below` (Quiz App
+  button depth): both also raise BOT. Difficulty word = the chip's size (`fs`); bottom line 46 / 38 / square 36 px.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`
