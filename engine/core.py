@@ -270,6 +270,7 @@ def _fit_text(txt):
     """(text, runs) for the chosen font. In Arabic text, characters the font lacks are swapped for their Arabic form
     when the font has it (0-9 -> ٠-٩, ? -> ؟ …). runs is None when one font writes everything, else
     [(segment, font path)]: only the characters the font still cannot write are drawn in Cairo."""
+    txt = _spell_symbols(txt)  # first: ﷺ … the font cannot draw become words in the chosen font, not in Cairo
     path = _state["font"]
     if path == DEFAULT_FONT:
         return txt, None
@@ -343,6 +344,7 @@ def _font_for(txt):
     path = _state["font"]
     if path == DEFAULT_FONT:
         return path
+    txt = _spell_symbols(txt)
     chk = _prep(txt)[0] if not HAS_RAQM and is_rtl(txt) else txt
     cmap = _font_cmap(path)
     for ch in set(chk):
@@ -561,7 +563,7 @@ def _mixed_img(txt, runs, size, color, weight, shadow):
 
 def wrap(txt, size, weight, max_w):
     lines = []
-    for para in str(txt).split("\n"):
+    for para in _spell_symbols(str(txt)).split("\n"):  # a written-out ﷺ wraps word by word
         cur = ""
         for w in para.split():
             test = (cur + " " + w).strip()
