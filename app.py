@@ -21,6 +21,7 @@ for _k in ("NO_PROXY", "no_proxy"):
     _have = [h.strip() for h in os.environ.get(_k, "").split(",") if h.strip()]
     os.environ[_k] = ",".join(_have + [h for h in _local if h not in _have])
 
+import engine  # noqa: E402,F401  (first: on Windows it loads bin/fribidi-0.dll before Pillow's fonts — Arabic shaping)
 import gradio as gr  # noqa: E402
 
 from engine.audio import INTRO_SOUNDS, MOODS, TICK_SOUNDS, sound_demo

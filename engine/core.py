@@ -19,7 +19,12 @@ if not HAS_RAQM:
     try:
         import arabic_reshaper
         try:  # keep the vowel marks (ُ ّ …): the default reshaper deletes them
-            _reshape = arabic_reshaper.ArabicReshaper(configuration={"delete_harakat": False}).reshape
+            # word ligatures off (الله, ﷺ …): a font without those glyphs showed them as loose letters (no alef)
+            _cfg = {"delete_harakat": False}
+            _cfg.update({name: False for name, _ in getattr(arabic_reshaper, "ligatures").LIGATURES
+                         if any(w in name for w in ("ALLAH", "SALLA", "JALLA", "BISMILLAH", "AKBAR", "ALAYHE",
+                                                    "MOHAMMAD", "RASOUL", "SALAM", "WASALLAM"))})
+            _reshape = arabic_reshaper.ArabicReshaper(configuration=_cfg).reshape
         except Exception:
             _reshape = arabic_reshaper.reshape
         try:
@@ -395,7 +400,22 @@ def _fix_missing_forms(txt):
     return "".join(out)
 
 
+# Religious symbols that are one character each (ﷺ …): written out in words when the font has no glyph for them,
+# instead of an empty box (RAQM) or loose letters (no RAQM).
+_SYMBOLS = {"\ufdfa": "صلى الله عليه وسلم", "\ufdfb": "جل جلاله", "\ufdfd": "بسم الله الرحمن الرحيم",
+            "\ufdf2": "الله", "\ufdf3": "أكبر", "\ufdf4": "محمد", "\ufdf5": "صلعم", "\ufdf6": "رسول",
+            "\ufdf7": "عليه", "\ufdf8": "وسلم", "\ufdf9": "صلى", "\ufdfc": "ريال"}
+
+
+def _spell_symbols(txt):
+    if not any(ch in _SYMBOLS for ch in txt):
+        return txt
+    cmap = _font_cmap() or set()
+    return "".join(_SYMBOLS[ch] if ch in _SYMBOLS and ord(ch) not in cmap else ch for ch in txt)
+
+
 def _prep(txt):
+    txt = _spell_symbols(txt)
     rtl = is_rtl(txt)
     if HAS_RAQM:
         return txt, ({"direction": "rtl", "language": "ar"} if rtl else {"direction": "ltr"})

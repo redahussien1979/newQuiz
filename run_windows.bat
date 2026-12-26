@@ -13,6 +13,8 @@ fc /b requirements.txt ".venv\installed-requirements.txt" >nul 2>nul || (
   ".venv\Scripts\python.exe" -m pip install -r requirements.txt && copy /y requirements.txt ".venv\installed-requirements.txt" >nul
 )
 set GRADIO_ANALYTICS_ENABLED=False
+rem FriBiDi for Pillow's Arabic text engine (RAQM): vowel marks on their letters, correct Allah etc.
+set "PATH=%~dp0bin;%PATH%"
 echo Starting Video Studio - your browser will open...
 ".venv\Scripts\python.exe" app.py
 pause
