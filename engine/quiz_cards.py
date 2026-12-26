@@ -167,13 +167,24 @@ def _balanced(txt, size, weight, max_w, n_lines):
     return wrap(txt, size, weight, hi)
 
 
+LEAD_AR, LEAD_EN = 1.42, 1.22  # line pitch / size: Arabic needs room for its dots and tall letters, English does not
+
+
+def _lead(txt):
+    return LEAD_AR if core.is_rtl(txt) else LEAD_EN
+
+
 def _fit_question(txt, max_w, top=88, max_h=10 ** 6):
     """Size and lines of the question: for 1 to 8 lines the biggest size that fits the width (lines balanced) and
-    the height max_h, then the best of them — fewer lines win unless they cost a lot of size."""
+    the height max_h, then the best of them — fewer lines win unless they cost a lot of size. English (and other
+    left-to-right text) pays more for each extra line: 2-3 wide, even lines read cleaner than a narrow column."""
+    rtl = core.is_rtl(txt)
+    lead = _lead(txt)
+    cost = 0.15 if rtl else 0.2  # size given up per extra line (up to 3 lines)
     best = None
     for n_lines in range(1, 9):
         for size in range(top, 27, -2):
-            pitch = int(size * 1.42)
+            pitch = int(size * lead)
             if pitch * (n_lines - 1) + size * 1.35 > max_h:
                 continue
             if text_width(txt, size, "Black") > n_lines * max_w:  # cannot fit in n_lines: smaller
@@ -181,12 +192,28 @@ def _fit_question(txt, max_w, top=88, max_h=10 ** 6):
             lines = _balanced(txt, size, "Black", max_w, n_lines)
             if lines and all(text_width(l, size, "Black") <= max_w for l in lines):
                 n_l = len(lines)  # 2-3 lines cost some size; past 3 only a little more (long questions)
-                score = size * (1 - 0.15 * min(n_l - 1, 2)) - 1.5 * max(0, n_l - 3)
+                score = size * (1 - cost * min(n_l - 1, 2)) - (1.5 if rtl else 3) * max(0, n_l - 3)
                 if best is None or score > best[0]:
                     best = (score, size, lines)
                 break
+    if not rtl and best:  # English: the fewest lines that keep >= 82 % of the biggest size (wide, even lines)
+        fits = []
+        for n_lines in range(1, 9):
+            for size in range(top, 27, -2):
+                if int(size * lead) * (n_lines - 1) + size * 1.35 > max_h:
+                    continue
+                if text_width(txt, size, "Black") > n_lines * max_w:
+                    continue
+                lines = _balanced(txt, size, "Black", max_w, n_lines)
+                if lines and len(lines) == n_lines and all(text_width(l, size, "Black") <= max_w for l in lines):
+                    fits.append((size, lines))
+                    break
+        if fits:
+            biggest = max(sz for sz, _ in fits)
+            size, lines = next((sz, ls) for sz, ls in fits if sz >= 0.82 * biggest)
+            return size, lines, int(size * lead)
     _, size, lines = best or (0, 28, wrap(txt, 28, "Black", max_w))
-    return size, lines, int(size * 1.42)
+    return size, lines, int(size * lead)
 
 
 def _opt_lines(o, sz, max_w):
@@ -297,7 +324,7 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
 
     def options(o_size):
         os_, ls = _fit_options(q["opts"], half_w if grid else full_w, o_size)
-        op = int(os_ * 1.42)
+        op = int(os_ * (LEAD_AR if any(core.is_rtl(o) for o in q["opts"]) else LEAD_EN))
         hs = [max(int(o_min * os_ / o_top), os_ + (64 if tall else 46) + op * (len(x) - 1)) for x in ls]
         hs = [max(hs)] * len(hs)  # every option card the same height
         if grid:  # two rows of two
@@ -319,6 +346,8 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
         if est > rest:
             continue
         score = min(qs_, 1.25 * os_) + 0.01 * os_
+        if qs_ < 1.1 * os_ and not core.is_rtl(q["q"]):  # English: the question clearly bigger than its options
+            score -= 100
         if best is None or score > best[0]:
             best = (score, o_size, qs_, ql, qp)
     if best is None:  # nothing fits: smallest of both, the block is scaled down below
