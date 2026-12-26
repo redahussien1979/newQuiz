@@ -372,6 +372,13 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   Without RAQM a font with no joined presentation forms (Aref Ruqaa, Baloo, Marhey, Readex Pro, Reem Kufi) would show
   separate letters: `core._basic_font` draws its Arabic with the nearest font that has them (`_BASIC_SUBS`). Test the
   fallback with env `VS_FORCE_BASIC=1`.
+- Windows RAQM: Pillow's wheels ship libraqm but it only works when a FriBiDi DLL loads. `bin/fribidi-0.dll` (GNU
+  FriBiDi 1.0.16, LGPL — `bin/FRIBIDI-COPYING.txt`, `bin/README.txt`; rebuild with `tools/build_fribidi.sh`, Zig from
+  PyPI) is loaded by `engine/__init__.py` (imported first in app.py, before gradio / Pillow's fonts; `run_windows.bat`
+  also puts `bin` on PATH). Without RAQM the user's PC showed vowel marks one letter off / with gaps.
+  `core._spell_symbols` (in `_prep`): ﷺ ﷻ ﷽ ﷲ … (`_SYMBOLS`) written out in words when the font has no glyph (an
+  empty box with RAQM, loose letters without). No-RAQM reshaper: word ligatures (ALLAH, SALLA…) off, so الله is drawn
+  letter by letter (a font without the ﷲ glyph lost its alef).
 - Start-up on the user's PC: app.py adds localhost / 127.0.0.1 to `NO_PROXY` before importing gradio and
   `_patient_url_ok()` replaces gradio's `networking.url_ok` (3 s HEAD through the system proxy, gives up on the first
   timeout) with a proxy-free check that waits up to 60 s — without it the app stopped with "When localhost is not
