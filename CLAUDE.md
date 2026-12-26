@@ -46,6 +46,9 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   `foot_ink` (handle on a dark page with white cards), `pill` / `pill_ink`, `dark` (no light shadows), `pointy`
   (Game Show bars: tile inset + less text room), `foot_lift` (footer up, clear of a page frame) and `below` (Quiz App
   button depth): both also raise BOT. Difficulty word = the chip's size (`fs`); bottom line 46 / 38 / square 36 px.
+  English (left-to-right) questions are set differently from Arabic, which stays pixel-identical: line pitch `LEAD_EN`
+  1.22 (Arabic `LEAD_AR` 1.42, also for the options), `_fit_question` takes the fewest lines that keep >= 82 % of the
+  biggest size that fits, and the block search penalises an English question smaller than 1.1 x its options.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`
