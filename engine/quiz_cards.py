@@ -244,6 +244,8 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     balanced lines, long options to 2, and both shrink together until the whole block fits the page.
     header = the top parts to show (HEADER_PARTS keys); a part left out gives its room to the question block.
     lang "auto" = Arabic when the question has Arabic letters; cta = the bottom line (None = the default one)."""
+    # ﷺ … the chosen font cannot draw: written out in words first, so they wrap and fit like the other words
+    q = dict(q, q=core._spell_symbols(q["q"]), opts=[core._spell_symbols(o) for o in q["opts"]])
     if lang == "auto":
         lang = "ar" if core.is_rtl(q["q"]) else "en"
     cta = CTA.get(lang, CTA["en"]) if cta is None else str(cta).strip()
