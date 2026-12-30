@@ -3,6 +3,7 @@ type on clean cards. Independent of the videos: its own questions (Excel sheet o
 glows, a white question card with a numbered badge, one white card per option with a coloured letter tile.
 One text size for the question and ONE size for all its options (the biggest that fits), every element placed by
 its ink, the whole block centred between the header and the footer."""
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 import os
@@ -76,6 +77,45 @@ def _line(txt, size, col, weight="Black"):
         return im, 30 - top + f.getmetrics()[0]
     except Exception:
         return im, (box[1] + box[3]) // 2 + int(size * 0.3)
+
+
+FINE = 4
+
+
+def _fine(txt, size, col, weight="Black"):
+    """_line drawn 4x and scaled down: crisp edges, and no hairline where a font's joined letters only touch."""
+    n = len(core._tcache)
+    im, base = _line(txt, size * FINE, col, weight)
+    while len(core._tcache) > n:  # a big picture used once: not kept in memory
+        core._tcache.popitem()
+    up = -base % FINE  # the baseline on a whole pixel
+    big = Image.new("RGBA", (im.width + -im.width % FINE, im.height + up + -(im.height + up) % FINE), col + (0,))
+    big.paste(im, (0, up))
+    a = big.getchannel("A").resize((big.width // FINE, big.height // FINE), Image.LANCZOS)
+    out = Image.new("RGBA", a.size, col + (255,))
+    out.putalpha(a)
+    return out, (base + up) // FINE
+
+
+def _clear(lines, size, weight, least):
+    """The line pitch at which no letter or dot comes near one of the line below (centred or not: checked column by
+    column a few px either way), at least `least`."""
+    if len(lines) < 2:
+        return least
+    prof = []
+    for l in lines:
+        im, base = _line(l, size, (0, 0, 0), weight)
+        a = np.asarray(im.getchannel("A")) > 60
+        pad = (W * 2 - a.shape[1]) // 2
+        a = np.pad(a, ((0, 0), (pad, W * 2 - a.shape[1] - pad)))
+        some = a.any(0)
+        top = np.where(some, a.argmax(0) - base, 9999)
+        bot = np.where(some, a.shape[0] - 1 - a[::-1].argmax(0) - base, -9999)
+        r = max(3, int(size * 0.12))  # room to the sides too
+        bot = np.max([np.roll(bot, d) for d in range(-r, r + 1, 2)], 0)
+        prof.append((top, bot))
+    need = max(int((prof[j][1] - prof[j + 1][0]).max()) for j in range(len(prof) - 1))
+    return max(least, need + int(size * 0.13))
 
 
 def _t(txt, size, col, weight="Black"):
@@ -174,12 +214,12 @@ def _lead(txt):
     return LEAD_AR if core.is_rtl(txt) else LEAD_EN
 
 
-def _fit_question(txt, max_w, top=88, max_h=10 ** 6):
+def _fit_question(txt, max_w, top=88, max_h=10 ** 6, lead=None):
     """Size and lines of the question: for 1 to 8 lines the biggest size that fits the width (lines balanced) and
     the height max_h, then the best of them — fewer lines win unless they cost a lot of size. English (and other
     left-to-right text) pays more for each extra line: 2-3 wide, even lines read cleaner than a narrow column."""
     rtl = core.is_rtl(txt)
-    lead = _lead(txt)
+    lead = lead or _lead(txt)
     cost = 0.15 if rtl else 0.2  # size given up per extra line (up to 3 lines)
     best = None
     for n_lines in range(1, 9):
@@ -237,8 +277,34 @@ def _fit_options(opts, max_w, top=70):
 HEADER_PARTS = [("Question number (Question 1 of 5)", "count"), ("Difficulty", "level"), ("Progress bars", "progress")]
 
 
+_metrics = {}
+
+
+def _tall(rtl):
+    """Height of a tall letter (alef / H) of the chosen font, for size 1: text is centred and sized by it, so every
+    font sits right in the cards."""
+    key = (core._state["font"], bool(rtl))
+    if key not in _metrics:
+        b = core.text_bbox("ا" if rtl else "H", 200, "Bold")
+        _metrics[key] = max(0.4, min(1.0, (b[3] - b[1]) / 200))
+    return _metrics[key]
+
+
 def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress"),
-                  cta=None):
+                  cta=None, own_font=True):
+    """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`)."""
+    fam, old = LOOKS.get(look, {}).get("font"), core._state["font"]
+    if own_font and fam:
+        core._state["font"] = core._family_file(fam) or old
+    try:
+        return _draw_question(q, i, n, lang, handle, look, size, header, cta)
+    finally:
+        core._state["font"] = old
+        if len(core._tcache) > 200:  # hundreds of questions: the remembered text pictures would fill the memory
+            core._tcache.clear()
+
+
+def _draw_question(q, i, n, lang, handle, look, size, header, cta):
     """One picture of question i (0-based) of n with its options, no answer. size = "story" 1080x1920,
     "facebook" 1080x1350 (4:5 feed post) or "square" 1080x1080. Long text: the question wraps to as many as 8
     balanced lines, long options to 2, and both shrink together until the whole block fits the page.
@@ -254,29 +320,36 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     lk = LOOKS.get(look, LOOKS["light"])
     light = look != "dark" and not lk.get("dark")
     rtl = lang == "ar"
+    lk = dict(lk, rtl=rtl)
+    X0, X1 = lk.get("x0", 60), W - lk.get("x0", 60)  # cards
+    own = "pads" in lk  # the designs of quiz_looks: own spacing, text measured in the chosen font
+    line, mid_k = (_fine, _tall(rtl) / 2) if own else (_line, 0.36)  # mid_k = middle of a line over its baseline
     L = S(lang)
     frame = lk.get("bg_fn", _background)(lk, light, H)
 
     # ---- header (each part optional): "Question i of n" chip + difficulty pill on one row, progress bars under it
     header = set(header or ())
     y_chip, ch, fs = (130, 84, 42) if tall else (54, 70, 36)
+    pick = lambda v: v[0 if tall else 2 if H < 1200 else 1] if isinstance(v, tuple) else v  # (Story, 4:5, square)
+    down = pick(lk.get("head_dy", 0)) if header else 0  # the header, clear of a page frame
+    y_chip += down
     row = []
     if "count" in header:
-        chip_t, cb = _line(L["question"].format(i=i + 1, n=n), fs, lk["chip_ink"], "Bold")
+        chip_t, cb = line(L["question"].format(i=i + 1, n=n), fs, lk["chip_ink"], "Bold")
         cw = chip_t.width + 70
         chip = _rrect(cw, ch, ch // 2, lk["chip"])
-        chip.alpha_composite(chip_t, ((cw - chip_t.width) // 2, ch // 2 + int(fs * 0.36) - cb))
+        chip.alpha_composite(chip_t, ((cw - chip_t.width) // 2, ch // 2 + int(fs * mid_k) - cb))
         row.append((chip, False))
     if "level" in header and q.get("level"):
         col = LEVEL_COLS[q["level"]]
         ls_ = fs  # the difficulty word: as big as the chip's text
-        lt, lb = _line(L["levels"][q["level"]], ls_, lk.get("pill_ink", lk["ink"]), "Bold")
+        lt, lb = line(L["levels"][q["level"]], ls_, lk.get("pill_ink", lk["ink"]), "Bold")
         dot = 18
         lw = lt.width + dot + 70
         pill = _rrect(lw, ch, ch // 2, lk.get("pill", lk["card"]))
         dx = (lw - 28 - dot) if rtl else 28
         ImageDraw.Draw(pill).ellipse([dx, (ch - dot) // 2, dx + dot, (ch + dot) // 2], fill=col + (255,))
-        pill.alpha_composite(lt, (26 if rtl else 28 + dot + 14, ch // 2 + int(ls_ * 0.36) - lb))
+        pill.alpha_composite(lt, (26 if rtl else 28 + dot + 14, ch // 2 + int(ls_ * mid_k) - lb))
         row.append((pill, True))
     if rtl:
         row = row[::-1]  # drawn left to right: the chip (read first) on the right
@@ -310,23 +383,63 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     # ---- room for the question block: under the bars (+ half the number badge), above the footer
     square = H < 1200
     badge = 116 if tall else 96
-    TOP = y_bars + 10 + (90 if tall else 34) + badge // 2
+    b_in = lk.get("badge_in")  # the number stands over the question, not on its card's edge
+    TOP = y_bars + 10 + (90 if tall else 34) + (0 if b_in else badge // 2) + max(0, lk.get("top_pad", 0) - down)
     BOT = H - (250 if tall else 100 if square else 150) - lk.get("foot_lift", 0) - lk.get("below", 0)
+    if own:  # the footer measured first: it ends `foot` px over the page's edge, the options end clear of it
+        f_parts = [_ink(_fine(t, sz, c, "Bold")[0]) for t, sz, c in (
+            (cta, 46 if tall else 38, lk["soft"]), (handle, 34 if tall else 30, lk.get("foot_ink", lk["ink"]))) if t]
+        f_end = lk["foot"] + 56 if tall else int(lk["foot"] * 0.85) if square else lk["foot"]
+        f_gap = 24 if tall else 16
+        f_h = min(1, len(f_parts)) * 40 if square else sum(im.height for im in f_parts) + f_gap * (len(f_parts) - 1)
+        BOT = H - f_end - f_h - (64 if tall else 30 if square else 42) - lk.get("below", 0)
+        BOT = min(BOT, H - pick(lk.get("clear", 0)))
     avail = BOT - TOP
 
     pad_top, pad_bot = (100, 80) if tall else (76, 54) if not square else (68, 44)  # the number badge sits in the top padding
     gap_q, gap_o = (64, 30) if tall else (36, 18)
     q_top, o_top, o_min = (88, 70, 150) if tall else (76, 60, 116 if not square else 104)
+    q_side = 60  # room beside the question's lines
+    if own:  # the design's own spacing (4:5 values): more air on a Story, less on a square
+        ks = 1.3 if tall else 0.8 if square else 1
+        pad_top, pad_bot, gap_q, gap_o = (int(v * ks) for v in lk["pads"])
+        b_gap = int(lk.get("badge_gap", 30) * ks)
+        pad_top += badge + b_gap if b_in else 0
+        q_side = lk.get("q_side", 60)
+        k = max(0.94, min(1.3, 0.71 / _tall(rtl))) * lk.get("type", 1) * 1.16  # fonts with small letters: bigger type
+        q_top, o_top = int(q_top * k), int(o_top * k)
     tile_max = 104 if tall else 84
     full_w = X1 - X0 - tile_max - 110  # text room in a full-width option card
     half_w = (X1 - X0 - gap_o) // 2 - tile_max - 90  # in a 2 x 2 grid card (square pictures)
+    inset_o, tail = lk.get("opt_inset", 0), lk.get("tail", 0)  # options in from the edges / room under the last one
+    full_w, half_w = full_w - 2 * inset_o - lk.get("opt_end", 0), half_w - inset_o - lk.get("opt_end", 0) // 2
+    avail -= tail
     if lk.get("pointy"):  # bars with pointed ends: less room for the text
         full_w, half_w = full_w - 70, half_w - 70
     grid = square and len(q["opts"]) == 4 and all(text_width(o, 40, "Bold") <= half_w for o in q["opts"])
+    # notes: 2 x 2 cards with the letter over the text (3 options: the last one full width); long options = rows
+    note_w = (X1 - X0 - gap_o) // 2
+    n_min = 34 if not square else 30
+    notes = bool(lk.get("notes")) and all(_opt_lines(o, n_min, note_w - 72) for o in q["opts"])
+    grid = grid and not notes
+    lk["grid_on"] = grid
+    n_let = 100 if tall else 68 if square else 76  # the letter, the room over it / under it / under the text
+    n_pad = (40, 26, 38) if tall else (22, 10, 22) if square else (30, 18, 30)
 
     def options(o_size):
+        if notes:
+            sz = next((z for z in range(o_size, n_min, -2) if all(_opt_lines(o, z, note_w - 72) for o in q["opts"])),
+                      n_min)
+            ls = [_opt_lines(o, sz, note_w - 72) for o in q["opts"]]
+            op = int(sz * (LEAD_AR if any(core.is_rtl(o) for o in q["opts"]) else LEAD_EN))
+            op = max(_clear(x, sz, "Bold", op) for x in ls)
+            h = n_pad[0] + n_let + n_pad[1] + op * max(len(x) for x in ls) + n_pad[2]
+            rows_ = (len(ls) + 1) // 2
+            return sz, ls, op, [h] * len(ls), h * rows_ + gap_o * (rows_ - 1)
         os_, ls = _fit_options(q["opts"], half_w if grid else full_w, o_size)
         op = int(os_ * (LEAD_AR if any(core.is_rtl(o) for o in q["opts"]) else LEAD_EN))
+        if own:
+            op = max(_clear(x, os_, "Bold", op) for x in ls)
         hs = [max(int(o_min * os_ / o_top), os_ + (64 if tall else 46) + op * (len(x) - 1)) for x in ls]
         hs = [max(hs)] * len(hs)  # every option card the same height
         if grid:  # two rows of two
@@ -337,48 +450,87 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
 
     # every option size from the biggest down: the question gets the height left; keep the pair where the
     # smaller of (question size, 1.25 x option size) is biggest — big type for both, the question a bit bigger
-    best = None
-    for o_size in range(o_top, 21, -2):
-        os_, ls, op, hs, total = options(o_size)
-        rest = avail - pad_top - pad_bot - gap_q - total
-        if rest < 30:
-            continue
-        qs_, ql, qp = _fit_question(q["q"], X1 - X0 - 120, q_top, rest)
-        est = qp * (len(ql) - 1) + qs_ * 1.35
-        if est > rest:
-            continue
-        score = min(qs_, 1.25 * os_) + 0.01 * os_
-        if qs_ < 1.1 * os_ and not core.is_rtl(q["q"]):  # English: the question clearly bigger than its options
-            score -= 100
-        if best is None or score > best[0]:
-            best = (score, o_size, qs_, ql, qp)
-    if best is None:  # nothing fits: smallest of both, the block is scaled down below
-        best = (0, 22) + _fit_question(q["q"], X1 - X0 - 120, 28, 10 ** 6)
+    def search(lead=None):
+        best = None
+        for o_size in range(o_top, 21, -2):
+            os_, ls, op, hs, total = options(o_size)
+            rest = avail - pad_top - pad_bot - gap_q - total
+            if rest < 30:
+                continue
+            qs_, ql, qp = _fit_question(q["q"], X1 - X0 - 2 * q_side, q_top, rest, lead)
+            est = qp * (len(ql) - 1) + qs_ * 1.35
+            if est > rest:
+                continue
+            score = min(qs_, 1.25 * os_) + 0.01 * os_
+            if qs_ < 1.1 * os_ and not core.is_rtl(q["q"]):  # English: the question clearly bigger than its options
+                score -= 100
+            if best is None or score > best[0]:
+                best = (score, o_size, qs_, ql, qp)
+        if best is None:  # nothing fits: smallest of both, the block is scaled down below
+            best = (0, 22) + _fit_question(q["q"], X1 - X0 - 2 * q_side, 28, 10 ** 6, lead)
+        return best
+
+    best = search()
+    for _ in range(3 if own else 0):  # lines too close in this font: a wider pitch, fitted again
+        _, _, qs, qlines, pitch = best
+        need = _clear(qlines, qs, "Black", pitch)
+        if need <= pitch:
+            break
+        best = search((need + 1) / qs)
     _, o_size, qs, qlines, pitch = best
     os_, olines, opitch, opt_h, opt_total = options(o_size)
+    grow = 0
+    if lk.get("fill"):  # part of the free height goes into the option cards, not into empty page
+        free = avail - (pad_top + pad_bot + gap_q + opt_total + pitch * (len(qlines) - 1) + int(qs * 1.1))
+        rows_ = (len(opt_h) + 1) // 2 if notes or grid else len(opt_h)
+        grow = max(0, min(int(free * lk["fill"]) // rows_, int(opt_h[0] * 0.3)))
+        opt_h = [h + grow for h in opt_h]
+        opt_total += grow * rows_
 
     qlay = Image.new("RGBA", (W, pitch * len(qlines) + 4 * qs), (0, 0, 0, 0))
-    for k, line in enumerate(qlines):
-        li, base = _line(line, qs, lk["ink"])
+    for k, txt in enumerate(qlines):
+        li, base = line(txt, qs, lk["ink"])
         qlay.alpha_composite(li, ((W - li.width) // 2, 2 * qs + k * pitch - base))
     box = qlay.getchannel("A").getbbox()
     qlay = qlay.crop((0, box[1], W, box[3]))
     q_h = pad_top + qlay.height + pad_bot
-    block = q_h + gap_q + opt_total
+    block = q_h + gap_q + opt_total + tail
+    avail += tail
 
     # ---- the block (question card, badge, options) on its own layer: scaled down if it is still too tall
     m = 80  # room for the shadows and the badge
     lay = Image.new("RGBA", (W, block + 2 * m), (0, 0, 0, 0))
     y = m
     hook = lambda name, default: lk.get(name, default)  # a design may replace a drawing step
+    if lk.get("sheet_fn"):  # one sheet under the question and its options (Golden Ticket)
+        lk["sheet_fn"](lay, X0, y, X1 - X0, block, q_h + gap_q // 2, lk)
     hook("card_fn", _card)(lay, X0, y, X1 - X0, q_h, 56, lk, light, "q")
-    hook("badge_fn", _badge)(lay, W // 2 - badge // 2, y - badge // 2, badge, i, lk)
+    by = y + pad_top - badge - b_gap if b_in else y - badge // 2
+    hook("badge_fn", _badge)(lay, W // 2 - badge // 2, by, badge, i, lk)
     lay.alpha_composite(qlay, (0, y + pad_top))
     y += q_h + gap_q
 
     # ---- options: a column of full-width cards, or a 2 x 2 grid (square pictures with short options)
+    X0, X1 = X0 + inset_o, X1 - inset_o
     cw_ = (X1 - X0 - gap_o) // 2 if grid else X1 - X0
     for k, (ls, h) in enumerate(zip(olines, opt_h)):
+        if notes:
+            wide = k % 2 == 0 and k == len(olines) - 1  # an odd last option: full width
+            nw = X1 - X0 if wide else note_w
+            nx = X0 if wide or (k % 2 == 1) == rtl else X0 + note_w + gap_o
+            m_ = 60  # drawn on its own layer: a note leans a little
+            one = Image.new("RGBA", (nw + 2 * m_, h + 2 * m_), (0, 0, 0, 0))
+            hook("card_fn", _card)(one, m_, m_, nw, h, 44, lk, light, "opt", k)
+            body = n_let + n_pad[1] + opitch * (len(ls) - 1) + int(os_ * 2 * mid_k)  # letter + text, centred
+            ly = m_ + (h - body) // 2 - int(os_ * 0.06)
+            hook("tile_fn", _tile)(one, m_ + (nw - n_let) // 2, ly, n_let, k, L["letters"][k], lk)
+            for j, txt in enumerate(ls):
+                li, base = line(txt, os_, lk.get("opt_ink", lk["ink"]), "Bold")
+                bl = ly + n_let + n_pad[1] + int(os_ * 2 * mid_k) + j * opitch
+                one.alpha_composite(li, (m_ + (nw - li.width) // 2, bl - base))
+            one = one.rotate(lk["notes"][k] * (0.5 if wide else 1), Image.BICUBIC)
+            lay.alpha_composite(one, (nx - m_, y + (k // 2) * (h + gap_o) - m_))
+            continue
         if grid:  # reading order: first card on the right in Arabic
             col_k = (1 - k % 2) if rtl else k % 2
             cx0, cy0 = X0 + col_k * (cw_ + gap_o), y + (0 if k < 2 else opt_h[0] + gap_o)
@@ -390,9 +542,9 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
         tx = (cx0 + cw_ - inset - tile) if rtl else (cx0 + inset)
         hook("tile_fn", _tile)(lay, tx, cy0 + (h - tile) // 2, tile, k, L["letters"][k], lk)
         n_l = len(ls)
-        for j, line in enumerate(ls):
-            li, base = _line(line, os_, lk.get("opt_ink", lk["ink"]), "Bold")
-            bl = cy0 + h // 2 + int((j - (n_l - 1) / 2) * opitch) + int(os_ * 0.36)  # baseline
+        for j, txt in enumerate(ls):
+            li, base = line(txt, os_, lk["opt_inks"][k] if "opt_inks" in lk else lk.get("opt_ink", lk["ink"]), "Bold")
+            bl = cy0 + h // 2 + int((j - (n_l - 1) / 2) * opitch) + int(os_ * mid_k)  # baseline
             lx = (tx - 36 - li.width) if rtl else (tx + tile + 36)
             lay.alpha_composite(li, (lx, bl - base))
         if not grid:
@@ -409,12 +561,18 @@ def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", hea
     if lk.get("over_fn"):  # a frame / border drawn over the page (Islamic)
         lk["over_fn"](frame, lk, H)
 
+    if own and not square:
+        fy = H - f_end - f_h
+        for im in f_parts:
+            frame.alpha_composite(im, ((W - im.width) // 2, fy))
+            fy += im.height + f_gap
+        return frame.convert("RGB")
     # ---- footer: call to answer + handle (square: on one line); `foot_lift` keeps it clear of a page frame
-    lift = lk.get("foot_lift", 0)
+    lift = f_end - 40 if own else lk.get("foot_lift", 0)
     if square:
-        parts = [_line(cta, 36, lk["soft"], "Bold")] if cta else []
+        parts = [line(cta, 36, lk["soft"], "Bold")] if cta else []
         if handle:
-            parts.append(_line(handle, 30, lk.get("foot_ink", lk["ink"]), "Bold"))
+            parts.append(line(handle, 30, lk.get("foot_ink", lk["ink"]), "Bold"))
         if rtl:
             parts = parts[::-1]  # drawn left to right: the Arabic call on the right, read first
         sep = 44
@@ -815,6 +973,10 @@ LOOKS.update({
 })
 
 
+from . import quiz_looks  # noqa: E402  more designs (built with the helpers above)
+LOOKS.update(quiz_looks.LOOKS)
+
+
 # ---------------------------------------------------------------- questions in, pictures out
 EXAMPLE = ("كم عدد عظام جسم الإنسان البالغ؟\n186\n206\n226\n306\n! easy\n\n"
            "ما أكبر كوكب في المجموعة الشمسية؟\nزحل\nنبتون\nالمشتري\n! medium\n\n"
@@ -850,9 +1012,9 @@ def parse_text(text):
     return items, problems
 
 
-def make_images(items, out_dir, progress=None, **opts):
-    """One PNG per question (q01.png …, numbered across all the questions), drawn by draw_question(**opts).
-    Returns the file paths in order."""
+def make_images(items, out_dir, progress=None, looks=("light",), **opts):
+    """One PNG per question (q01.png …, numbered across all the questions), drawn by draw_question(**opts); the designs
+    in `looks` take turns, so each gets the same number of pictures. Returns the file paths in order."""
     os.makedirs(out_dir, exist_ok=True)
     n = len(items)
     digits = max(2, len(str(n)))
@@ -860,7 +1022,7 @@ def make_images(items, out_dir, progress=None, **opts):
     for i, q in enumerate(items):
         core.check_stop()
         path = os.path.join(out_dir, f"q{i + 1:0{digits}d}.png")
-        draw_question(q, i, n, **opts).save(path)
+        draw_question(q, i, n, look=looks[i % len(looks)], **opts).save(path)
         paths.append(path)
         if progress:
             progress((i + 1) / n)

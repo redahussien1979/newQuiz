@@ -33,7 +33,7 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   per question = question + options only (no answer, no timer), numbered across all the questions (`make_images` →
   q01.png … + zip in OUT_DIR/quiz_images_*); live preview of question # on the right (slider by `.input`: preview()
   sets its maximum). Settings: size (`SIZES` / `SIZE_CHOICES`: facebook 1080x1350 default, square 1080x1080, story
-  1080x1920), design (`LOOKS`: `light` / `dark` = Premium, `islamic` / `gameshow` / `editorial` / `navy` / `band` / `mesh` / `app` / `luxury`; the user had Exam paper removed), language (auto = by the question's letters), font (`set_font`), handle, bottom
+  1080x1920), design (`LOOKS`: `light` / `dark` = Premium, `islamic` / `gameshow` / `editorial` / `navy` / `band` / `mesh` / `app` / `luxury` + those of quiz_looks; the user had Exam paper removed), language (auto = by the question's letters), font (`set_font`), handle, bottom
   line (`cta`: empty = `CTA` default, a space = none), `HEADER_PARTS` count / level / progress each optional (their
   room goes to the block; more questions than bars fit = one slim progress line). Premium design (`draw_question`):
   paper background with two blurred glows + dot grid, white question card with a number badge, option cards with
@@ -49,6 +49,16 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   English (left-to-right) questions are set differently from Arabic, which stays pixel-identical: line pitch `LEAD_EN`
   1.22 (Arabic `LEAD_AR` 1.42, also for the options), `_fit_question` takes the fewest lines that keep >= 82 % of the
   biggest size that fits, and the block search penalises an English question smaller than 1.1 x its options.
+  `engine/quiz_looks.py` = 7 more designs (`watercolour` / `papercut` / `zellige` / `desert` / `explorer` / `ticket` /
+  `notes`; the user chose them from 12, not: Bento, Black & Gold, Soft 3D, Pop, Big Type), all drawn in code; their
+  extra LOOKS keys are listed over its `LOOKS`. A look with `pads` (`own` in `_draw_question`) = own spacing, text
+  centred and sized by the chosen font's tall letters (`_tall`), line pitch widened until no dots touch (`_clear`),
+  text drawn 4x (`_fine`: no hairlines between joined letters), footer measured first (`foot`, `clear`); the 10 older
+  designs must stay pixel-identical. `font` = the design's own font while the Font box is empty (`own_font`).
+  Several designs (`QI_DESIGNS` CheckboxGroup): `make_images(looks=)` = they take turns, so the pictures are shared
+  equally; the preview shows the design picture # gets. Font box: ↑ / ↓ (`QI_FONT_JS` → the ▲ ▼ buttons → `_qi_step`)
+  = next font at once, skipping fonts with no Arabic for an Arabic question. Check a change on: 2 / 3 / 4 options, very
+  long texts, all 3 sizes, header on / off, number 100+, every Arabic font.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`
