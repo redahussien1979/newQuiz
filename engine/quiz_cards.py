@@ -291,17 +291,78 @@ def _tall(rtl):
 
 
 def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress"),
-                  cta=None, own_font=True):
-    """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`)."""
+                  cta=None, own_font=True, zoom=None):
+    """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`);
+    zoom = zoom_text's settings (dict): a tiny text laid on the finished picture, which stays as it is."""
     fam, old = LOOKS.get(look, {}).get("font"), core._state["font"]
     if own_font and fam:
         core._state["font"] = core._family_file(fam) or old
     try:
-        return _draw_question(q, i, n, lang, handle, look, size, header, cta)
+        im = _draw_question(q, i, n, lang, handle, look, size, header, cta)
+        return zoom_text(im, **zoom) if zoom else im
     finally:
         core._state["font"] = old
         if len(core._tcache) > 200:  # hundreds of questions: the remembered text pictures would fill the memory
             core._tcache.clear()
+
+
+ZOOM_AT = (0.046, 0.29)  # the text's middle (share of the width / height): the empty margin beside the question
+ZOOM_SIZES = (5, 14, 7)  # px: smallest / largest / usual; 6-7 px still reads after JPEG when zoomed in
+
+
+def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2]):
+    """A text too small to notice, read by zooming in. at = its middle, angle = its direction (90 = reads upwards).
+    Always in Cairo (clear at this size), in a tone of what is behind it. It moves up to 80 px from `at` to the
+    calmest spot, so it never lands on letters, a frame or a pattern. Nothing else in the picture changes."""
+    lines, old = [], core._state["font"]
+    core._state["font"] = core.DEFAULT_FONT
+    try:
+        a = np.radians(angle)
+        room = min(im.width * 0.92 / max(abs(np.cos(a)), 1e-6), im.height * 0.88 / max(abs(np.sin(a)), 1e-6))
+        for part in str(text or "").splitlines():  # measured big: tiny sizes round the widths
+            lines += wrap(core._spell_symbols(part), size * 8, "Bold", room * 8)
+        if not lines:
+            return im
+        rows = [_line(l, size * 4, (0, 0, 0), "Bold") for l in lines]  # drawn 4x, turned, then scaled down
+    finally:
+        core._state["font"] = old
+    pitch = int(size * 4 * 1.7)
+    big = Image.new("L", (max(r.width for r, _ in rows) + 16, pitch * (len(rows) + 1)), 0)
+    for j, (r, base) in enumerate(rows):
+        big.paste(r.getchannel("A"), ((big.width - r.width) // 2, pitch * (j + 1) - base), r.getchannel("A"))
+    big = big.crop(big.getbbox()).rotate(angle, Image.BICUBIC, expand=True)
+    w, h = max(1, round(big.width / 4)), max(1, round(big.height / 4))
+    mask = np.asarray(big.resize((w, h), Image.LANCZOS), np.float32) / 255
+
+    px = np.asarray(im.convert("RGB"), np.float32)
+    lum = px @ np.array((0.299, 0.587, 0.114), np.float32)
+    sums = [np.pad(v.astype(np.float64).cumsum(0).cumsum(1), ((1, 0), (1, 0))) for v in (lum, lum ** 2)]
+    H_, W_ = lum.shape
+    m = 5  # px kept free around the text and at the page's edge
+    x0, y0 = at[0] * W_ - w / 2, at[1] * H_ - h / 2
+    x0, y0 = min(max(x0, m), max(m, W_ - w - m)), min(max(y0, m), max(m, H_ - h - m))
+    best = None
+    for dy in range(-80, 81, 4):
+        for dx in range(-80, 81, 2):
+            x, y = int(x0 + dx), int(y0 + dy)
+            if x < m or y < m or x + w > W_ - m or y + h > H_ - m:
+                continue
+            l, t, r, b = x - m, y - m, x + w + m, y + h + m
+            n = (r - l) * (b - t)
+            mean, sq = ((s[b, r] - s[t, r] - s[b, l] + s[t, l]) / n for s in sums)
+            busy = max(0.0, sq - mean ** 2) ** 0.5
+            cost = max(busy, 5) + 0.05 * (dx * dx + dy * dy) ** 0.5  # paper grain counts as calm
+            if best is None or cost < best[0]:
+                best = (cost, x, y, mean)
+    if best is None:  # longer than the page: from its corner
+        best = (0, int(x0), int(y0), float(lum.mean()))
+    _, x, y, mean = best
+    mask = mask[:H_ - y, :W_ - x]
+    part = px[y:y + mask.shape[0], x:x + mask.shape[1]]
+    part += ((0 if mean > 105 else 255) - part) * (mask * 0.42)[..., None]
+    out = im.convert("RGB")
+    out.paste(Image.fromarray(np.clip(part, 0, 255).astype(np.uint8)), (x, y))
+    return out
 
 
 def _draw_question(q, i, n, lang, handle, look, size, header, cta):
