@@ -54,11 +54,17 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   extra LOOKS keys are listed over its `LOOKS`. A look with `pads` (`own` in `_draw_question`) = own spacing, text
   centred and sized by the chosen font's tall letters (`_tall`), line pitch widened until no dots touch (`_clear`),
   text drawn 4x (`_fine`: no hairlines between joined letters), footer measured first (`foot`, `clear`); the 10 older
-  designs must stay pixel-identical. `font` = the design's own font while the Font box is empty (`own_font`).
+  designs must stay pixel-identical. `font` = the design's own font while the Font box says so (`QI_OWN`, `own_font`).
   Several designs (`QI_DESIGNS` CheckboxGroup): `make_images(looks=)` = they take turns, so the pictures are shared
   equally; the preview shows the design picture # gets. Font box: ↑ / ↓ (`QI_FONT_JS` → the ▲ ▼ buttons → `_qi_step`)
   = next font at once, skipping fonts with no Arabic for an Arabic question. Check a change on: 2 / 3 / 4 options, very
   long texts, all 3 sizes, header on / off, number 100+, every Arabic font.
+  🔍 Zoom text (optional, `zoom_text` / `draw_question(zoom=)`): a tiny Cairo text (5-14 px, 7 = usual) laid on the
+  finished picture, read only by zooming in — nothing else may change (the user's rule). Any direction (`QI_TURNS`), any
+  place: a click on the preview (`img.select` → `z_at`, share of width / height), then the calmest spot within 80 px;
+  tone from what is behind it. `_qi_zoom` also returns it enlarged for the view under the box.
+  `z_expl` tick box = each picture's own explanation (`zoom_for`: item `expl` = the sheet's Explanation column or a
+  typed `>` line; none = the typed text). A long text is tried as one line or 2-4 shorter ones; the calmest wins.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`

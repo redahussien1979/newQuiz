@@ -291,17 +291,102 @@ def _tall(rtl):
 
 
 def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress"),
-                  cta=None, own_font=True):
-    """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`)."""
+                  cta=None, own_font=True, zoom=None):
+    """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`);
+    zoom = zoom_text's settings (dict): a tiny text laid on the finished picture, which stays as it is."""
     fam, old = LOOKS.get(look, {}).get("font"), core._state["font"]
     if own_font and fam:
         core._state["font"] = core._family_file(fam) or old
     try:
-        return _draw_question(q, i, n, lang, handle, look, size, header, cta)
+        im = _draw_question(q, i, n, lang, handle, look, size, header, cta)
+        zoom = zoom_for(q, zoom)
+        return zoom_text(im, **zoom) if zoom else im
     finally:
         core._state["font"] = old
         if len(core._tcache) > 200:  # hundreds of questions: the remembered text pictures would fill the memory
             core._tcache.clear()
+
+
+ZOOM_AT = (0.046, 0.29)  # the text's middle (share of the width / height): the empty margin beside the question
+ZOOM_SIZES = (5, 14, 7)  # px: smallest / largest / usual; 6-7 px still reads after JPEG when zoomed in
+
+
+def zoom_for(q, zoom):
+    """The zoom text's settings for question q (None = no text): with expl=True its own explanation, else — or when it
+    has none — the text typed for every picture."""
+    zoom = dict(zoom or {})
+    own = str(q.get("expl") or "").strip() if zoom.pop("expl", False) else ""
+    zoom["text"] = own or str(zoom.get("text") or "").strip()
+    return zoom if zoom["text"] else None
+
+
+def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2]):
+    """A text too small to notice, read by zooming in. at = its middle, angle = its direction (90 = reads upwards).
+    Always in Cairo (clear at this size), in a tone of what is behind it. It moves up to 80 px from `at` to the
+    calmest spot, so it never lands on letters, a frame or a pattern. Nothing else in the picture changes."""
+    a = np.radians(angle)
+    room = min(im.width * 0.92 / max(abs(np.cos(a)), 1e-6), im.height * 0.88 / max(abs(np.sin(a)), 1e-6))
+    masks, seen, old = [], set(), core._state["font"]
+    core._state["font"] = core.DEFAULT_FONT
+    try:
+        for share in (1, 0.62, 0.42, 0.28):  # a long text: one long line, or more and shorter ones
+            lines = []
+            for part in str(text or "").splitlines():  # measured big: tiny sizes round the widths
+                part = core._spell_symbols(part)
+                n = len(wrap(part, size * 8, "Bold", room * share * 8))
+                if n:  # an empty line is left out; several lines are made even
+                    lines += _balanced(part, size * 8, "Bold", room * share * 8, n) if n > 1 else [part]
+            if lines and tuple(lines) not in seen:
+                seen.add(tuple(lines))
+                rows = [_line(l, size * 4, (0, 0, 0), "Bold") for l in lines]  # drawn 4x, turned, then scaled down
+                pitch = int(size * 4 * 1.7)
+                big = Image.new("L", (max(r.width for r, _ in rows) + 16, pitch * (len(rows) + 1)), 0)
+                for j, (r, base) in enumerate(rows):
+                    big.paste(r.getchannel("A"), ((big.width - r.width) // 2, pitch * (j + 1) - base), r.getchannel("A"))
+                big = big.crop(big.getbbox()).rotate(angle, Image.BICUBIC, expand=True)
+                big = big.resize((max(1, round(big.width / 4)), max(1, round(big.height / 4))), Image.LANCZOS)
+                masks.append((len(lines), np.asarray(big, np.float32) / 255))
+    finally:
+        core._state["font"] = old
+    if not masks:
+        return im
+
+    px = np.asarray(im.convert("RGB"), np.float32)
+    lum = px @ np.array((0.299, 0.587, 0.114), np.float32)
+    sums = [np.pad(v.astype(np.float64).cumsum(0).cumsum(1), ((1, 0), (1, 0))) for v in (lum, lum ** 2)]
+    H_, W_ = lum.shape
+    m = 5  # px kept free around the text and at the page's edge
+    best = None
+    for n_lines, mk in masks:
+        h, w = mk.shape
+        x0, y0 = at[0] * W_ - w / 2, at[1] * H_ - h / 2
+        x0, y0 = min(max(x0, m), max(m, W_ - w - m)), min(max(y0, m), max(m, H_ - h - m))
+        for dy in range(-80, 81, 4):
+            for dx in range(-80, 81, 2):
+                x, y = int(x0 + dx), int(y0 + dy)
+                if x < m or y < m or x + w > W_ - m or y + h > H_ - m:
+                    continue
+                l, t, r, b = x - m, y - m, x + w + m, y + h + m
+                n = (r - l) * (b - t)
+                mean, sq = ((s[b, r] - s[t, r] - s[b, l] + s[t, l]) / n for s in sums)
+                busy = max(0.0, sq - mean ** 2) ** 0.5
+                cost = max(busy, 5) + 0.05 * (dx * dx + dy * dy) ** 0.5 + 0.5 * n_lines  # paper grain counts as calm
+                if best is None or cost < best[0]:
+                    best = (cost, x, y, mk)
+    if best is None:  # longer than the page: from its corner
+        best = (0, int(x0), int(y0), mk)
+    _, x, y, mask = best
+    mask = mask[:H_ - y, :W_ - x]
+    box = (x, y, x + mask.shape[1], y + mask.shape[0])
+    near = np.asarray(im.convert("L").filter(ImageFilter.GaussianBlur(14)).crop(box), np.float32)
+    if near.max() - near.min() < 60:  # one tone, unless the text runs from a dark part into a light one
+        near[:] = near.mean()
+    ink = np.where(near > 105, 0, 255).astype(np.float32)[..., None]
+    part = px[y:box[3], x:box[2]]
+    part += (ink - part) * (mask * 0.42)[..., None]
+    out = im.convert("RGB")
+    out.paste(Image.fromarray(np.clip(part, 0, 255).astype(np.uint8)), (x, y))
+    return out
 
 
 def _draw_question(q, i, n, lang, handle, look, size, header, cta):
@@ -987,8 +1072,8 @@ EXAMPLE = ("كم عدد عظام جسم الإنسان البالغ؟\n186\n206\
 
 def parse_text(text):
     """Questions typed in the tab: blocks split by an empty line — question line, then 2-4 option lines, optional
-    '! easy|medium|hard' (or سهل / متوسط / صعب). A '*' (correct mark) and '>' explanation lines are allowed and
-    ignored: no answer is shown. Returns (items, problems)."""
+    '! easy|medium|hard' (or سهل / متوسط / صعب). A '*' (correct mark) is allowed and ignored: no answer is shown; a
+    '>' explanation line is kept for the zoom text only. Returns (items, problems)."""
     items, problems = [], []
     blocks = [b for b in str(text or "").replace("\r", "").split("\n\n") if b.strip()]
     for n, block in enumerate(blocks, 1):
@@ -1000,6 +1085,7 @@ def parse_text(text):
                     level = level_key(l[1:])
                 except ValueError as e:
                     problems.append(f"Question {n}: {e} — shown without a difficulty")
+        expl = " ".join(l.lstrip(">» ").strip() for l in lines if l.startswith((">", "»")))
         lines = [l for l in lines if not l.startswith((">", "»", "!"))]
         opts = [o.strip("*").strip() for o in lines[1:]]
         opts = [o for o in opts if o]
@@ -1008,7 +1094,7 @@ def parse_text(text):
             continue
         if len(opts) > 4:
             problems.append(f"Question {n}: only the first 4 options are used")
-        items.append(dict(q=lines[0], opts=opts[:4], level=level))
+        items.append(dict(q=lines[0], opts=opts[:4], level=level, expl=expl))
     return items, problems
 
 

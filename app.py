@@ -23,6 +23,7 @@ for _k in ("NO_PROXY", "no_proxy"):
 
 import engine  # noqa: E402,F401  (first: on Windows it loads bin/fribidi-0.dll before Pillow's fonts — Arabic shaping)
 import gradio as gr  # noqa: E402
+from PIL import Image, ImageChops  # noqa: E402
 
 from engine.audio import INTRO_SOUNDS, MOODS, TICK_SOUNDS, sound_demo
 from engine.core import COLOR_NAMES, THEME_NAMES, RenderStopped, check_stop, set_font, set_stop_check
@@ -1351,6 +1352,8 @@ QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Islamic", 
               ("Watercolour", "watercolour"), ("Paper Cut", "papercut"), ("Zellige Tiles", "zellige"),
               ("Desert Night", "desert"), ("Explorer Map", "explorer"), ("Golden Ticket", "ticket"),
               ("Sticky Notes", "notes")]
+QI_TURNS = [("Vertical, turned left ⟲", 90), ("Vertical, turned right ⟳", 270), ("Horizontal", 0),
+            ("Slanted up ↗", 45), ("Slanted down ↘", 315), ("Upside down", 180)]  # the zoom text's direction
 QI_LANGS = [("Automatic (by the question)", "auto"), ("Arabic", "ar"), ("English", "en")]
 QI_HELP = """**One picture per question: the question and its options** (no answer, no timer), for Facebook / Instagram
 posts and Stories. This tab is separate from the videos: it has its own questions and settings.
@@ -1372,17 +1375,20 @@ document.addEventListener('keydown', e => {
 </script>"""
 
 
+QI_OWN = "own"  # the Font menu's value for "the design's own font" (Gradio 5 shows an empty value as an empty box)
+
+
 def _qi_fonts():
     """The tab's font menu: the design's own font first, then the library (Cairo by its name)."""
     rest = fontlib.choices()[1:]
-    return [("The design's own font", ""), ("Cairo · عربي · English", fontlib.DEFAULT_NAME)] + rest
+    return [("The design's own font", QI_OWN), ("Cairo · عربي · English", fontlib.DEFAULT_NAME)] + rest
 
 
 def _qi_step(font, by, rtl):
     """The font before (-1) / after (+1) in the menu, round the ends; for Arabic questions the fonts with no Arabic
     letters are skipped (they would all show Cairo)."""
     arabic = {f["name"] for f in fontlib.families() if f["arabic"]}
-    names = [v for _, v in _qi_fonts() if not v or not rtl or v in arabic or v == font]
+    names = [v for _, v in _qi_fonts() if v == QI_OWN or not rtl or v in arabic or v == font]
     k = names.index(font) if font in names else 0
     return names[(k + by) % len(names)]
 
@@ -1406,7 +1412,8 @@ def quiz_images_tab():
                         text = gr.Textbox(value=quiz_cards.EXAMPLE, lines=12, max_lines=60, rtl=True,
                                           label="Questions (used when no sheet is uploaded)",
                                           info="Question line, then 2-4 option lines. Optional difficulty line: "
-                                               "! easy / ! medium / ! hard (or ! سهل / ! متوسط / ! صعب). Leave an "
+                                               "! easy / ! medium / ! hard (or ! سهل / ! متوسط / ! صعب). Optional "
+                                               "explanation line for the zoom text: > … Leave an "
                                                "EMPTY line between questions. Any number of questions.")
                 with gr.Tab("🎨 Design"):
                     with gr.Column(elem_classes="pane"):
@@ -1422,7 +1429,7 @@ def quiz_images_tab():
                                                   info="Untick what you don't want: its room goes to the question "
                                                        "and options. Many questions = one slim progress line.")
                         with gr.Row(elem_id="qi-font-row", equal_height=True):
-                            font = gr.Dropdown(_qi_fonts(), value="", allow_custom_value=True, label="Font", scale=8,
+                            font = gr.Dropdown(_qi_fonts(), value=QI_OWN, allow_custom_value=True, label="Font", scale=8,
                                                info="↑ ↓ on the keyboard, or ▲ ▼: the next font at once.")
                             with gr.Column(scale=0, min_width=56, elem_id="qi-font-arrows"):
                                 f_up = gr.Button("▲", elem_id="qi-font-up", size="sm", min_width=48)
@@ -1434,6 +1441,21 @@ def quiz_images_tab():
                                              placeholder="اكتب إجابتك في التعليقات",
                                              info="Empty = the usual line in the question's language; one space "
                                                   "= no line")
+                        with gr.Row():
+                            z_text = gr.Textbox(value="", lines=2, max_lines=4, label="🔍 Zoom text (optional)", scale=3,
+                                                placeholder="empty = none",
+                                                info="Tiny text seen only by zooming in; the design stays as it is. "
+                                                     "Click the preview where you want it.")
+                            z_turn = gr.Dropdown(QI_TURNS, value=90, label="Its direction", scale=2, min_width=150)
+                            z_size = gr.Slider(quiz_cards.ZOOM_SIZES[0], quiz_cards.ZOOM_SIZES[1],
+                                               value=quiz_cards.ZOOM_SIZES[2], step=1, label="Its size (px)", scale=2,
+                                               min_width=150)
+                        z_expl = gr.Checkbox(value=False, label="Zoom text from the Excel sheet: each question's "
+                                                                "Explanation column",
+                                             info="Every picture gets its own explanation. A question with no "
+                                                  "explanation gets the text typed above (or none).")
+                        peek = gr.Image(type="pil", format="png", label="🔍 The zoom text, enlarged", height=130,
+                                        visible=False, interactive=False)
             source = gr.Markdown("**5 questions** from the typed questions")
             go = gr.Button("🖼️ Make all the pictures", variant="primary")
             info = gr.Markdown()
@@ -1449,7 +1471,8 @@ def quiz_images_tab():
             img = gr.Image(value=pic0, type="pil", format="png", height=POST_H, show_label=False, interactive=False)
             pick = gr.Slider(1, 5, value=1, step=1, label="Question #")
             pinfo = gr.Markdown(elem_classes="info-line")
-    return dict(sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
+    return dict(z_text=z_text, z_expl=z_expl, z_turn=z_turn, z_size=z_size, z_at=gr.State(quiz_cards.ZOOM_AT), peek=peek,
+                sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
                 header=header, font=font, f_up=f_up, f_down=f_down, handle=handle, cta=cta, source=source, go=go,
                 info=info, gal=gal, zip=zp, img=img, pick=pick, pinfo=pinfo, rtl=gr.State(True))
 
@@ -1470,42 +1493,71 @@ def _qi_items(sheet, tab, start, count, text):
     return items, note
 
 
-def _qi_opts(size, design, lang, header, handle, cta, font):
+def _qi_zoom(pic, zoom):
+    """(picture with the zoom text, the text enlarged and turned to be read)."""
+    out = quiz_cards.zoom_text(pic, **zoom)
+    box = ImageChops.difference(pic, out).getbbox()
+    if not box:
+        return out, None
+    cut = out.crop((max(0, box[0] - 8), max(0, box[1] - 8), min(out.width, box[2] + 8), min(out.height, box[3] + 8)))
+    if zoom["angle"] % 90 == 0:
+        cut = cut.rotate(-zoom["angle"], expand=True)
+    return out, cut.resize((cut.width * 4, cut.height * 4), Image.BICUBIC)
+
+
+def _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at, z_expl):
     looks = [v for _, v in QI_DESIGNS if v in (design or [])]  # in the menu's order
     if not looks:
         raise ValueError("Tick at least one design in 🎨 Design.")
     return looks, dict(lang=lang, handle=str(handle or "").strip(), size=size, header=header or [],
-                       cta=None if cta == "" else cta, own_font=not font)
+                       cta=None if cta == "" else cta, own_font=font in ("", None, QI_OWN),
+                       zoom=dict(text=z_text, angle=z_turn, size=z_size, at=z_at, expl=z_expl))
 
 
 def wire_quiz_images(ui):
     src = [ui["sheet"], ui["tab"], ui["start"], ui["count"], ui["text"]]
-    look = [ui["size"], ui["design"], ui["lang"], ui["header"], ui["handle"], ui["cta"], ui["font"]]
+    look = [ui["size"], ui["design"], ui["lang"], ui["header"], ui["handle"], ui["cta"], ui["font"], ui["z_text"],
+            ui["z_turn"], ui["z_size"], ui["z_at"], ui["z_expl"]]
+    shown = [ui["img"], ui["pick"], ui["pinfo"], ui["source"], ui["rtl"], ui["peek"]]
 
-    def preview(k, sheet, tab, start, count, text, size, design, lang, header, handle, cta, font):
+    def preview(k, sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, z_text, z_turn, z_size,
+                z_at, z_expl):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
             n = len(items)
             k = max(1, min(int(k or 1), n))
-            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font)
-            set_font(font)
+            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
+                                   z_expl)
+            zoom, peek = quiz_cards.zoom_for(items[k - 1], opts.pop("zoom")), None
+            set_font("" if opts["own_font"] else font)
             look = looks[(k - 1) % len(looks)]
             pic = quiz_cards.draw_question(items[k - 1], k - 1, n, look=look, **opts)
+            if zoom:
+                pic, peek = _qi_zoom(pic, zoom)
         except Exception as e:
-            return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update(), gr.update()
+            return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update(), gr.update(), gr.update()
         w, h = quiz_cards.SIZES[size]
         names = {v: name for name, v in QI_DESIGNS}
-        face = f" · {os.path.splitext(os.path.basename(str(font)))[0]}" if font else ""
+        face = f" · {os.path.splitext(os.path.basename(str(font)))[0]}" if not opts["own_font"] else ""
         if len(looks) > 1:
             note += "  \n🎨 " + " · ".join(f"{names[v]} **{len(range(j, n, len(looks)))}**" for j, v in enumerate(looks))
+        if z_expl:
+            note += f"  \n🔍 Zoom text: **{sum(1 for q in items if q.get('expl'))} of {n}** questions have an explanation"
         return (pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {names[look]}{face} · {w}×{h}", note,
-                quiz_cards.core.is_rtl(items[k - 1]["q"]))
+                quiz_cards.core.is_rtl(items[k - 1]["q"]), gr.update(value=peek, visible=peek is not None))
 
-    def make(sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, progress=gr.Progress()):
+    def place(size, evt: gr.SelectData):
+        """A click on the preview -> the zoom text's place, as a share of the width and height."""
+        w, h = quiz_cards.SIZES[size]
+        return evt.index[0] / w, evt.index[1] / h
+
+    def make(sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
+             z_expl, progress=gr.Progress()):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
-            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font)
-            set_font(font)
+            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
+                                   z_expl)
+            set_font("" if opts["own_font"] else font)
             out_dir = os.path.join(OUT_DIR, f"quiz_images_{_stamp()}")
             paths = quiz_cards.make_images(items, out_dir, lambda x: progress(x, desc="Drawing the pictures…"),
                                            looks=looks, **opts)
@@ -1521,8 +1573,8 @@ def wire_quiz_images(ui):
     ui["sheet"].change(fill_tabs, ui["sheet"], ui["tab"])
     # the slider by .input (the user's moves only): preview() sets its maximum, which must not call it again
     gr.on(triggers=[ui["pick"].input] + [c.change for c in src + look], fn=preview, inputs=[ui["pick"]] + src + look,
-          outputs=[ui["img"], ui["pick"], ui["pinfo"], ui["source"], ui["rtl"]], trigger_mode="always_last",
-          show_progress="hidden")
+          outputs=shown, trigger_mode="always_last", show_progress="hidden")
+    ui["img"].select(place, ui["size"], ui["z_at"], show_progress="hidden")
     for btn, by in ((ui["f_up"], -1), (ui["f_down"], 1)):
         btn.click(lambda f, r, by=by: _qi_step(f, by, r), [ui["font"], ui["rtl"]], ui["font"], queue=False,
                   show_progress="hidden")
