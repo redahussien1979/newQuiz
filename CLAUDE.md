@@ -63,6 +63,8 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   finished picture, read only by zooming in — nothing else may change (the user's rule). Any direction (`QI_TURNS`), any
   place: a click on the preview (`img.select` → `z_at`, share of width / height), then the calmest spot within 80 px;
   tone from what is behind it. `_qi_zoom` also returns it enlarged for the view under the box.
+  `z_expl` tick box = each picture's own explanation (`zoom_for`: item `expl` = the sheet's Explanation column or a
+  typed `>` line; none = the typed text). A long text is tried as one line or 2-4 shorter ones; the calmest wins.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`

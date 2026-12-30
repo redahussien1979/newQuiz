@@ -1412,7 +1412,8 @@ def quiz_images_tab():
                         text = gr.Textbox(value=quiz_cards.EXAMPLE, lines=12, max_lines=60, rtl=True,
                                           label="Questions (used when no sheet is uploaded)",
                                           info="Question line, then 2-4 option lines. Optional difficulty line: "
-                                               "! easy / ! medium / ! hard (or ! سهل / ! متوسط / ! صعب). Leave an "
+                                               "! easy / ! medium / ! hard (or ! سهل / ! متوسط / ! صعب). Optional "
+                                               "explanation line for the zoom text: > … Leave an "
                                                "EMPTY line between questions. Any number of questions.")
                 with gr.Tab("🎨 Design"):
                     with gr.Column(elem_classes="pane"):
@@ -1449,6 +1450,10 @@ def quiz_images_tab():
                             z_size = gr.Slider(quiz_cards.ZOOM_SIZES[0], quiz_cards.ZOOM_SIZES[1],
                                                value=quiz_cards.ZOOM_SIZES[2], step=1, label="Its size (px)", scale=2,
                                                min_width=150)
+                        z_expl = gr.Checkbox(value=False, label="Zoom text from the Excel sheet: each question's "
+                                                                "Explanation column",
+                                             info="Every picture gets its own explanation. A question with no "
+                                                  "explanation gets the text typed above (or none).")
                         peek = gr.Image(type="pil", format="png", label="🔍 The zoom text, enlarged", height=130,
                                         visible=False, interactive=False)
             source = gr.Markdown("**5 questions** from the typed questions")
@@ -1466,7 +1471,7 @@ def quiz_images_tab():
             img = gr.Image(value=pic0, type="pil", format="png", height=POST_H, show_label=False, interactive=False)
             pick = gr.Slider(1, 5, value=1, step=1, label="Question #")
             pinfo = gr.Markdown(elem_classes="info-line")
-    return dict(z_text=z_text, z_turn=z_turn, z_size=z_size, z_at=gr.State(quiz_cards.ZOOM_AT), peek=peek,
+    return dict(z_text=z_text, z_expl=z_expl, z_turn=z_turn, z_size=z_size, z_at=gr.State(quiz_cards.ZOOM_AT), peek=peek,
                 sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
                 header=header, font=font, f_up=f_up, f_down=f_down, handle=handle, cta=cta, source=source, go=go,
                 info=info, gal=gal, zip=zp, img=img, pick=pick, pinfo=pinfo, rtl=gr.State(True))
@@ -1500,28 +1505,30 @@ def _qi_zoom(pic, zoom):
     return out, cut.resize((cut.width * 4, cut.height * 4), Image.BICUBIC)
 
 
-def _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at):
+def _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at, z_expl):
     looks = [v for _, v in QI_DESIGNS if v in (design or [])]  # in the menu's order
     if not looks:
         raise ValueError("Tick at least one design in 🎨 Design.")
     return looks, dict(lang=lang, handle=str(handle or "").strip(), size=size, header=header or [],
                        cta=None if cta == "" else cta, own_font=font in ("", None, QI_OWN),
-                       zoom=dict(text=z_text, angle=z_turn, size=z_size, at=z_at) if str(z_text or "").strip() else None)
+                       zoom=dict(text=z_text, angle=z_turn, size=z_size, at=z_at, expl=z_expl))
 
 
 def wire_quiz_images(ui):
     src = [ui["sheet"], ui["tab"], ui["start"], ui["count"], ui["text"]]
     look = [ui["size"], ui["design"], ui["lang"], ui["header"], ui["handle"], ui["cta"], ui["font"], ui["z_text"],
-            ui["z_turn"], ui["z_size"], ui["z_at"]]
+            ui["z_turn"], ui["z_size"], ui["z_at"], ui["z_expl"]]
     shown = [ui["img"], ui["pick"], ui["pinfo"], ui["source"], ui["rtl"], ui["peek"]]
 
-    def preview(k, sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, *zoom):
+    def preview(k, sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, z_text, z_turn, z_size,
+                z_at, z_expl):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
             n = len(items)
             k = max(1, min(int(k or 1), n))
-            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, *zoom)
-            zoom, peek = opts.pop("zoom"), None
+            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
+                                   z_expl)
+            zoom, peek = quiz_cards.zoom_for(items[k - 1], opts.pop("zoom")), None
             set_font("" if opts["own_font"] else font)
             look = looks[(k - 1) % len(looks)]
             pic = quiz_cards.draw_question(items[k - 1], k - 1, n, look=look, **opts)
@@ -1534,6 +1541,8 @@ def wire_quiz_images(ui):
         face = f" · {os.path.splitext(os.path.basename(str(font)))[0]}" if not opts["own_font"] else ""
         if len(looks) > 1:
             note += "  \n🎨 " + " · ".join(f"{names[v]} **{len(range(j, n, len(looks)))}**" for j, v in enumerate(looks))
+        if z_expl:
+            note += f"  \n🔍 Zoom text: **{sum(1 for q in items if q.get('expl'))} of {n}** questions have an explanation"
         return (pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {names[look]}{face} · {w}×{h}", note,
                 quiz_cards.core.is_rtl(items[k - 1]["q"]), gr.update(value=peek, visible=peek is not None))
 
@@ -1543,10 +1552,11 @@ def wire_quiz_images(ui):
         return evt.index[0] / w, evt.index[1] / h
 
     def make(sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
-             progress=gr.Progress()):
+             z_expl, progress=gr.Progress()):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
-            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at)
+            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
+                                   z_expl)
             set_font("" if opts["own_font"] else font)
             out_dir = os.path.join(OUT_DIR, f"quiz_images_{_stamp()}")
             paths = quiz_cards.make_images(items, out_dir, lambda x: progress(x, desc="Drawing the pictures…"),
