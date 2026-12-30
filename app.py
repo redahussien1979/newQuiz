@@ -811,6 +811,7 @@ button {user-select: none; -webkit-user-select: none;}
 #nw-tx-box .nw-c0 {--c: #e5484d;} #nw-tx-box .nw-c1 {--c: #30a46c;} #nw-tx-box .nw-c2 {--c: #3e63dd;}
 #nw-tx-box .nw-c3 {--c: #d4a20b;} #nw-tx-box .nw-c4 {--c: #8e4ec6;} #nw-tx-box .nw-c5 {--c: #f76b15;}
 #nw-tx-box .nw-c6 {--c: #0797b9;} #nw-tx-box .nw-c7 {--c: #d6409f;}
+#qi-font-arrows {gap: 6px;} #qi-font-arrows button {flex: 1 1 0; height: 100%; font-size: 15px;}
 """
 
 # 📰 English in News transcript (`news_words.view_html`): marks change in the page at once — click = key word, drag =
@@ -1346,12 +1347,44 @@ def wire_batch(xl, pv, fields, m_qs, m_narr, m_title):
 # ------------------------------------------------------------------ 🖼️ Quiz Images (its own tab)
 QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Islamic", "islamic"),
               ("Game Show", "gameshow"), ("Editorial", "editorial"), ("Corporate Navy", "navy"), ("Bold Band", "band"),
-              ("Mesh Gradient", "mesh"), ("Quiz App", "app"), ("Luxury Sand", "luxury")]
+              ("Mesh Gradient", "mesh"), ("Quiz App", "app"), ("Luxury Sand", "luxury"),
+              ("Watercolour", "watercolour"), ("Paper Cut", "papercut"), ("Zellige Tiles", "zellige"),
+              ("Desert Night", "desert"), ("Explorer Map", "explorer"), ("Golden Ticket", "ticket"),
+              ("Sticky Notes", "notes")]
 QI_LANGS = [("Automatic (by the question)", "auto"), ("Arabic", "ar"), ("English", "en")]
 QI_HELP = """**One picture per question: the question and its options** (no answer, no timer), for Facebook / Instagram
 posts and Stories. This tab is separate from the videos: it has its own questions and settings.
 Upload an **Excel sheet** (the same template as Multiple Choice → 📊 Excel batch; the Correct column is not needed) or
-**type the questions**. The pictures are numbered across all the questions: q01.png, q02.png …"""
+**type the questions**. The pictures are numbered across all the questions: q01.png, q02.png …
+Tick **several designs** in 🎨 Design to share the pictures equally between them."""
+
+# ↑ / ↓ in the Font box (or on its ▲ ▼ buttons): the font before / after, at once (the menu itself waits for Enter).
+# The focus moves to the button: the box shows a new value only when the cursor is not in it.
+QI_FONT_JS = """<script>
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !e.target.closest || !e.target.closest('#qi-font-row')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  let b = document.getElementById(e.key === 'ArrowUp' ? 'qi-font-up' : 'qi-font-down');
+  if (b && b.tagName !== 'BUTTON') b = b.querySelector('button');
+  if (b) { b.focus(); b.click(); }
+}, true);
+</script>"""
+
+
+def _qi_fonts():
+    """The tab's font menu: the design's own font first, then the library (Cairo by its name)."""
+    rest = fontlib.choices()[1:]
+    return [("The design's own font", ""), ("Cairo · عربي · English", fontlib.DEFAULT_NAME)] + rest
+
+
+def _qi_step(font, by, rtl):
+    """The font before (-1) / after (+1) in the menu, round the ends; for Arabic questions the fonts with no Arabic
+    letters are skipped (they would all show Cairo)."""
+    arabic = {f["name"] for f in fontlib.families() if f["arabic"]}
+    names = [v for _, v in _qi_fonts() if not v or not rtl or v in arabic or v == font]
+    k = names.index(font) if font in names else 0
+    return names[(k + by) % len(names)]
 
 
 def quiz_images_tab():
@@ -1379,15 +1412,21 @@ def quiz_images_tab():
                     with gr.Column(elem_classes="pane"):
                         with gr.Row():
                             size = gr.Dropdown(quiz_cards.SIZE_CHOICES, value="facebook", label="Size")
-                            design = gr.Dropdown(QI_DESIGNS, value="light", label="Design")
                             lang = gr.Dropdown(QI_LANGS, value="auto", label="Language",
                                                info="Right-to-left, letters أ ب ج د and wording")
+                        design = gr.CheckboxGroup(QI_DESIGNS, value=["light"], label="Designs",
+                                                  info="Tick one, or several: the pictures are shared equally between "
+                                                       "them, taking turns (picture 1 = the first ticked, 2 = the next …).")
                         header = gr.CheckboxGroup(quiz_cards.HEADER_PARTS, value=[k for _, k in quiz_cards.HEADER_PARTS],
                                                   label="Show at the top",
                                                   info="Untick what you don't want: its room goes to the question "
                                                        "and options. Many questions = one slim progress line.")
-                        font = gr.Dropdown(fontlib.choices(), value="", allow_custom_value=True, label="Font",
-                                           info="Cairo is the default.")
+                        with gr.Row(elem_id="qi-font-row", equal_height=True):
+                            font = gr.Dropdown(_qi_fonts(), value="", allow_custom_value=True, label="Font", scale=8,
+                                               info="↑ ↓ on the keyboard, or ▲ ▼: the next font at once.")
+                            with gr.Column(scale=0, min_width=56, elem_id="qi-font-arrows"):
+                                f_up = gr.Button("▲", elem_id="qi-font-up", size="sm", min_width=48)
+                                f_down = gr.Button("▼", elem_id="qi-font-down", size="sm", min_width=48)
                         with gr.Row():
                             handle = gr.Textbox(value="@Ma3loomaFast", label="Handle (bottom)",
                                                 placeholder="empty = none")
@@ -1411,8 +1450,8 @@ def quiz_images_tab():
             pick = gr.Slider(1, 5, value=1, step=1, label="Question #")
             pinfo = gr.Markdown(elem_classes="info-line")
     return dict(sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
-                header=header, font=font, handle=handle, cta=cta, source=source, go=go, info=info, gal=gal, zip=zp,
-                img=img, pick=pick, pinfo=pinfo)
+                header=header, font=font, f_up=f_up, f_down=f_down, handle=handle, cta=cta, source=source, go=go,
+                info=info, gal=gal, zip=zp, img=img, pick=pick, pinfo=pinfo, rtl=gr.State(True))
 
 
 def _qi_items(sheet, tab, start, count, text):
@@ -1431,9 +1470,12 @@ def _qi_items(sheet, tab, start, count, text):
     return items, note
 
 
-def _qi_opts(size, design, lang, header, handle, cta):
-    return dict(lang=lang, handle=str(handle or "").strip(), look=design, size=size, header=header or [],
-                cta=None if cta == "" else cta)
+def _qi_opts(size, design, lang, header, handle, cta, font):
+    looks = [v for _, v in QI_DESIGNS if v in (design or [])]  # in the menu's order
+    if not looks:
+        raise ValueError("Tick at least one design in 🎨 Design.")
+    return looks, dict(lang=lang, handle=str(handle or "").strip(), size=size, header=header or [],
+                       cta=None if cta == "" else cta, own_font=not font)
 
 
 def wire_quiz_images(ui):
@@ -1445,20 +1487,28 @@ def wire_quiz_images(ui):
             items, note = _qi_items(sheet, tab, start, count, text)
             n = len(items)
             k = max(1, min(int(k or 1), n))
+            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font)
             set_font(font)
-            pic = quiz_cards.draw_question(items[k - 1], k - 1, n, **_qi_opts(size, design, lang, header, handle, cta))
+            look = looks[(k - 1) % len(looks)]
+            pic = quiz_cards.draw_question(items[k - 1], k - 1, n, look=look, **opts)
         except Exception as e:
-            return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update()
+            return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update(), gr.update()
         w, h = quiz_cards.SIZES[size]
-        return pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {w}×{h}", note
+        names = {v: name for name, v in QI_DESIGNS}
+        face = f" · {os.path.splitext(os.path.basename(str(font)))[0]}" if font else ""
+        if len(looks) > 1:
+            note += "  \n🎨 " + " · ".join(f"{names[v]} **{len(range(j, n, len(looks)))}**" for j, v in enumerate(looks))
+        return (pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {names[look]}{face} · {w}×{h}", note,
+                quiz_cards.core.is_rtl(items[k - 1]["q"]))
 
     def make(sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, progress=gr.Progress()):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
+            looks, opts = _qi_opts(size, design, lang, header, handle, cta, font)
             set_font(font)
             out_dir = os.path.join(OUT_DIR, f"quiz_images_{_stamp()}")
             paths = quiz_cards.make_images(items, out_dir, lambda x: progress(x, desc="Drawing the pictures…"),
-                                           **_qi_opts(size, design, lang, header, handle, cta))
+                                           looks=looks, **opts)
             path = os.path.join(out_dir, os.path.basename(out_dir) + ".zip")
             with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:  # PNG is already compressed
                 for p in paths:
@@ -1471,8 +1521,11 @@ def wire_quiz_images(ui):
     ui["sheet"].change(fill_tabs, ui["sheet"], ui["tab"])
     # the slider by .input (the user's moves only): preview() sets its maximum, which must not call it again
     gr.on(triggers=[ui["pick"].input] + [c.change for c in src + look], fn=preview, inputs=[ui["pick"]] + src + look,
-          outputs=[ui["img"], ui["pick"], ui["pinfo"], ui["source"]], trigger_mode="always_last",
+          outputs=[ui["img"], ui["pick"], ui["pinfo"], ui["source"], ui["rtl"]], trigger_mode="always_last",
           show_progress="hidden")
+    for btn, by in ((ui["f_up"], -1), (ui["f_down"], 1)):
+        btn.click(lambda f, r, by=by: _qi_step(f, by, r), [ui["font"], ui["rtl"]], ui["font"], queue=False,
+                  show_progress="hidden")
     ui["go"].click(make, src + look, [ui["gal"], ui["zip"], ui["info"]])
 
 
@@ -4183,7 +4236,7 @@ def know_country_tab():
 def build_ui():
     kw = {"css": CSS} if "css" in inspect.signature(gr.Blocks.__init__).parameters else {}
     if "head" in inspect.signature(gr.Blocks.__init__).parameters:
-        kw["head"] = NW_PICK_JS
+        kw["head"] = NW_PICK_JS + QI_FONT_JS
     with gr.Blocks(title="Video Studio", **kw) as demo:
         gr.Markdown("## 🎬 Video Studio <small>— the preview on the right updates live as you edit · "
                     f"💾 your projects and videos are saved in <code>{DATA_DIR}</code></small>",
@@ -4735,7 +4788,7 @@ def launch_kwargs():
     so the browser must be allowed to show the videos and pictures in it."""
     kw = {"css": CSS} if "css" in inspect.signature(gr.Blocks.launch).parameters else {}
     if "head" in inspect.signature(gr.Blocks.launch).parameters:
-        kw["head"] = NW_PICK_JS
+        kw["head"] = NW_PICK_JS + QI_FONT_JS
     kw["allowed_paths"] = [DATA_DIR]
     return kw
 
