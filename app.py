@@ -1351,7 +1351,11 @@ QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Islamic", 
               ("Mesh Gradient", "mesh"), ("Quiz App", "app"), ("Luxury Sand", "luxury"),
               ("Watercolour", "watercolour"), ("Paper Cut", "papercut"), ("Zellige Tiles", "zellige"),
               ("Desert Night", "desert"), ("Explorer Map", "explorer"), ("Golden Ticket", "ticket"),
-              ("Sticky Notes", "notes")]
+              ("Sticky Notes", "notes"),
+              # the text fills the picture, margin to margin
+              ("Colour Blocks", "blocks"), ("Front Page", "frontpage"), ("Highlighter", "highlight"),
+              ("Chalkboard", "chalk"), ("Stone", "stone"), ("Manuscript", "manuscript"), ("Colour Wash", "wash"),
+              ("Letterpress", "letterpress")]
 QI_TURNS = [("Vertical, turned left ⟲", 90), ("Vertical, turned right ⟳", 270), ("Horizontal", 0),
             ("Slanted up ↗", 45), ("Slanted down ↘", 315), ("Upside down", 180)]  # the zoom text's direction
 QI_LANGS = [("Automatic (by the question)", "auto"), ("Arabic", "ar"), ("English", "en")]

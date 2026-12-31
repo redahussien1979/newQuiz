@@ -405,6 +405,8 @@ def _draw_question(q, i, n, lang, handle, look, size, header, cta):
     lk = LOOKS.get(look, LOOKS["light"])
     light = look != "dark" and not lk.get("dark")
     rtl = lang == "ar"
+    if "page" in lk:  # the designs of quiz_full: the text fills the picture
+        return quiz_full.draw(q, i, n, S(lang), lk, H, rtl, header, cta, handle)
     lk = dict(lk, rtl=rtl)
     X0, X1 = lk.get("x0", 60), W - lk.get("x0", 60)  # cards
     own = "pads" in lk  # the designs of quiz_looks: own spacing, text measured in the chosen font
@@ -1060,6 +1062,8 @@ LOOKS.update({
 
 from . import quiz_looks  # noqa: E402  more designs (built with the helpers above)
 LOOKS.update(quiz_looks.LOOKS)
+from . import quiz_full  # noqa: E402  designs whose text fills the picture
+LOOKS.update(quiz_full.LOOKS)
 
 
 # ---------------------------------------------------------------- questions in, pictures out

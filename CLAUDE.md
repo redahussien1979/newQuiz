@@ -55,6 +55,15 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   centred and sized by the chosen font's tall letters (`_tall`), line pitch widened until no dots touch (`_clear`),
   text drawn 4x (`_fine`: no hairlines between joined letters), footer measured first (`foot`, `clear`); the 10 older
   designs must stay pixel-identical. `font` = the design's own font while the Font box says so (`QI_OWN`, `own_font`).
+  `engine/quiz_full.py` = 8 designs where the text fills the picture (`blocks` / `frontpage` / `highlight` / `chalk` /
+  `stone` / `manuscript` / `wash` / `letterpress`; the user chose them, not Midnight): a LOOKS entry with `page` →
+  `quiz_full.draw` instead of `_draw_question`. `layout` = question as a block flush to both margins: `_break` (DP line
+  breaks for full lines) + `_set_line` (slightly bigger letters, kashidas `_stretch`, then wider spaces cut at
+  `_spaces`), line pitch from the real ink (`_apart`: Arabic dots never near the next line), the number inline before
+  line 1, answers in 1 or 2 columns filling the rest; sizes searched for the best score, then again with the measured
+  height; `long=True` = far too long texts (smaller type, answers on up to 4 lines). A design = `margin` (sides, top,
+  bottom), `gap`, `cells` / `gx` (between answers), `pad`, hooks `page` / `paint` / `cell` / `letter` / `badge`;
+  `poster` = every line its own size (Letterpress). Check a change with all Arabic fonts: lines flush, nothing touching.
   Several designs (`QI_DESIGNS` CheckboxGroup): `make_images(looks=)` = they take turns, so the pictures are shared
   equally; the preview shows the design picture # gets. Font box: ↑ / ↓ (`QI_FONT_JS` → the ▲ ▼ buttons → `_qi_step`)
   = next font at once, skipping fonts with no Arabic for an Arabic question. Check a change on: 2 / 3 / 4 options, very
