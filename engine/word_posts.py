@@ -7,6 +7,7 @@ sets (list_designs.DUOS). Every design gives all words of a page ONE size (and a
 designs: `_common` finds the largest size at which every row fits its box."""
 import math
 import os
+import threading
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -74,6 +75,34 @@ FONT_SETS = [
 FONT_CHOICES = [("Design's own fonts", 0)] + [(f"{k}. {name}", k) for k, (name, _, _) in enumerate(FONT_SETS, 1)]
 _FONT = {}  # the pair in use while a post is drawn: {"en": path, "ar": path}
 _OPT = {}   # other choices while a post is drawn: {"layout": "side" | "stack"}
+_LOCK = threading.RLock()  # one post at a time: _FONT / _OPT belong to the post being drawn (live preview + videos)
+
+
+def _hid(w, part):
+    """🎬 Videos (post_video.py): is this part of word w still waiting to be said? Part = "en" (word + IPA), "mark"
+    (the mark on the word), "def" (English meaning), "ar", "glow" (the tint behind the Arabic, Torn paper). Hidden
+    parts keep their room, so nothing else moves."""
+    hide = _OPT.get("hide")
+    return bool(hide) and (w.get("j"), part) in hide
+
+
+def _again(make, w, *args, **kw):
+    """make(w, …), remembered while the same page is drawn again and again (post(memo=…)): finding the sizes that fit
+    takes most of a picture's time and is the same each time."""
+    memo = _OPT.get("memo")
+    if memo is None:
+        return make(w, *args, **kw)
+    key = (make, w["j"], frozenset(p for p in ("en", "def", "ar") if _hid(w, p)), args, tuple(sorted(kw.items())))
+    if key not in memo:
+        memo[key] = make(w, *args, **kw)
+    return memo[key]
+
+
+def _unsaid(w, part, im):
+    """A text image, or an empty one of the same size while that part of the word is hidden."""
+    return Image.new("RGBA", im.size, (0, 0, 0, 0)) if im is not None and _hid(w, part) else im
+
+
 LAYOUTS = [("Side by side (English left · Arabic right)", "side"), ("Stacked (word, then its meaning under it)",
                                                                      "stack")]
 
@@ -274,13 +303,17 @@ def _pad_above(im, px):
     return out
 
 
-def _entry(w, k, f_en, c_en, c_ipa, en=64, ipa=34, w_en="Bold", align="l", wrap=None, f_def=None, head_gap=0):
+def _entry(w, *args, **kw):
+    return _again(_entry_img, w, *args, **kw)
+
+
+def _entry_img(w, k, f_en, c_en, c_ipa, en=64, ipa=34, w_en="Bold", align="l", wrap=None, f_def=None, head_gap=0):
     """(word image, IPA image or None). A word / idiom with an English meaning (`def`) becomes ONE block: the word
     with its IPA beside it, then the meaning wrapped in a few even lines (the IPA is then None). `wrap` = the width
     the design has for it (px); without it the meaning wraps at DEF_WRAP x k. head_gap = extra room under the word
     line (px) before what comes under it (IPA / meaning), for a mark drawn under the word."""
-    e = _t(f_en, w["en"], en * k, c_en, w_en)
-    i = _ipa(w["ipa"], ipa * k, c_ipa) if w.get("ipa") else None
+    e = _unsaid(w, "en", _t(f_en, w["en"], en * k, c_en, w_en))
+    i = _unsaid(w, "en", _ipa(w["ipa"], ipa * k, c_ipa)) if w.get("ipa") else None
     if not w.get("def"):
         return (_pad_below(e, head_gap) if i is not None else e), i
     # readable on a phone (DEF_MIN), unless the page is crowded; always clearly smaller than the word itself
@@ -301,7 +334,8 @@ def _entry(w, k, f_en, c_en, c_ipa, en=64, ipa=34, w_en="Bold", align="l", wrap=
     head = e
     if i is not None:
         head = _beside(e, i, int(14 * k)) if _vis_w(e) + _vis_w(i) <= limit * 1.1 else _join([e, i], 6, align)
-    return _join([_pad_below(head, head_gap)] + [img(s) for s in lines], int(max(6, 12 * k)), align), None
+    return _join([_pad_below(head, head_gap)] + [_unsaid(w, "def", img(s)) for s in lines], int(max(6, 12 * k)),
+                 align), None
 
 
 _GAP = "    "  # the room left between two meanings for the bar
@@ -330,7 +364,16 @@ def _bar_line(parts, size, col, font, weight, bar):
 _BAR = object()  # a bar between two meanings, while a meaning is wrapped
 
 
-def _ar_img(w, size, col, font, weight="Bold", bar=None, max_w=None, align="c"):
+def _ar_img(w, *args, **kw):
+    return _again(_ar_lines, w, *args, **kw)
+
+
+def _ar_lines(w, *args, **kw):
+    """_meanings, empty while the Arabic is hidden (🎬 videos)."""
+    return _unsaid(w, "ar", _meanings(w, *args, **kw))
+
+
+def _meanings(w, size, col, font, weight="Bold", bar=None, max_w=None, align="c"):
     """The Arabic meaning. Several meanings (the sheet's "متين | مُعمّر | دائم" -> w["alts"]) are written on one
     line with a short bar in `bar` (default: the text colour, lighter) between them, the first one on the right.
     With max_w, a line too wide breaks into two centred lines: between two meanings when that fits (one meaning per
@@ -1045,10 +1088,14 @@ def _draw_chat(page, pal, handle, n, of):
     y = top + max(0, (bot - top - hh) / 2)
     for j, b in enumerate(bs):
         e, i, a, lw, lh, rw, rh = b
-        _card(fr, 60, y, lw, lh, 24, (255, 255, 255), shadow=False)
-        _tail(d, 60, y, (255, 255, 255), False)
-        _stack(fr, [e] + ([i] if i is not None else []), 60 + pad + 4, y + pad, 6, "l")
+        if not _hid(words[j], "en"):
+            _card(fr, 60, y, lw, lh, 24, (255, 255, 255), shadow=False)
+            _tail(d, 60, y, (255, 255, 255), False)
+            _stack(fr, [e] + ([i] if i is not None else []), 60 + pad + 4, y + pad, 6, "l")
         x, yr = S - 60 - rw, y + (lh * 0.5 if beside(b) else lh + 10)
+        if _hid(words[j], "ar"):
+            y += row_h(b)
+            continue
         _card(fr, x, yr, rw, rh, 24, me, shadow=False)
         _tail(d, S - 60, yr, me, True)
         _put(fr, a, S - 60 - pad - 4, yr + rh / 2, "r")
@@ -1385,10 +1432,10 @@ def _marked_page(page, handle, n, of, look):
         ytop = cy - (_h(e) + (8 + _h(i) if i is not None else 0)) / 2
         if look.get("under") and i is None and not w.get("def"):  # nothing under the word: it sits at the centre
             ytop = cy - _h(e) / 2
-        if behind:
+        if behind and not _hid(w, "mark"):
             look["mark"](fr, word, xl, ytop, j)
         _side_by_side(fr, e, i, a, xl, xr, cy)
-        if not behind:
+        if not behind and not _hid(w, "mark"):
             look["mark"](fr, word, xl, ytop, j)
         _put(fr, _t(INTER, f"{j + 1:02d}", 26, grey, "SemiBold"), 70, cy)
         if j:
@@ -1511,12 +1558,12 @@ def _stacked_rows(fr, d, page, words, look, handle, n, of, top0, fit=None):
             ipa_im = _ipa(w["ipa"], 32 * k, grey)
             if _vis_w(word) + _vis_w(ipa_im) <= wrap * 1.1:
                 line_w += int(14 * k) + _vis_w(ipa_im)
-        if behind:
+        if behind and not _hid(w, "mark"):
             look["mark"](fr, word, S / 2 - line_w / 2, y, j)
         yy = y
         for p in g:
             _put(fr, p, S / 2, yy + _h(p) / 2, "c")
-            if p is g[0] and not behind:
+            if p is g[0] and not behind and not _hid(w, "mark"):
                 look["mark"](fr, word, S / 2 - line_w / 2, y, j)
             yy += _h(p) + gap_in * k
         y += gh + gap_out * k
@@ -1806,7 +1853,8 @@ def _draw_brush(page, pal, handle, n, of):
         yy = top + j * (rh + gap)
         mono, sc = _mono(pal), _set_colors(pal)  # a set: its deep shades, so the white type stays readable
         col = mono[1] if mono else sc["inks"][j % 3] if sc else _WATER[j % len(_WATER)]
-        fr.alpha_composite(_brush_stroke(x1 - x0, rh, col, seed=100 + j), (int(x0), int(yy)))
+        if not _hid(w, "mark"):
+            fr.alpha_composite(_brush_stroke(x1 - x0, rh, col, seed=100 + j), (int(x0), int(yy)))
         (_two_lines if two else _side_by_side)(fr, *texts(w, k), xl, xr, yy + rh / 2)
     _footer(fr, handle, n, of, _mix(dk, (255, 255, 255), 0.35), font=ALEXANDRIA)
     return fr
@@ -2028,17 +2076,19 @@ def _poster(page, handle, n, of, L):
     for j, (w, g, gh) in enumerate(zip(words, groups, hs)):
         yy = y
         word, wx, wy = word_box(w, k, y + room_t * k)
-        if hl != "glow":
+        if hl != "glow" and not _hid(w, "mark"):
             _word_mark(fr, hl, word, wx, wy, j, accent, L, behind=True)
         for p in g:
             glow = (en_glow if hl == "glow" else None) if p is g[0] else ar_glow if p is g[-1] else None
-            if p is g[0] and L.get("mark"):  # the design's own mark behind the word
+            if _hid(w, "mark" if p is g[0] else "glow" if p is g[-1] else "def"):
+                pass  # not said yet: its mark / glow waits with it
+            elif p is g[0] and L.get("mark"):  # the design's own mark behind the word
                 L["mark"](fr, S / 2, yy + _h(p) / 2, _vis_w(p) + 2 * px, _h(p) + 2 * py, j)
             elif glow:  # not behind the IPA / English meaning
                 _glow_pill(fr, S / 2, yy + _h(p) / 2, _vis_w(p) + 2 * px, _h(p) + 2 * py, glow)
             _put(fr, p, S / 2, yy + _h(p) / 2, "c")
             yy += _h(p) + gap_in * k
-        if hl != "glow":
+        if hl != "glow" and not _hid(w, "mark"):
             _word_mark(fr, hl, word, wx, wy, j, accent, L, behind=False)
         y += gh + gap_out * k
     hc = L["h_col"]
@@ -2324,27 +2374,30 @@ _DRAW = {"cards": _draw_cards, "grid": _draw_grid, "table": _draw_table, "notebo
 
 
 def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0, layout="side",
-         en_font="", ar_font="", hl="glow"):
+         en_font="", ar_font="", hl="glow", hide=None, memo=None):
     """One page of words as a square RGB image (fonts = a FONT_SETS number, 0 = the design's own; layout = "side" /
     "stack" for the highlight designs; en_font / ar_font = any library font for that language, over `fonts`;
-    hl = a WORD_HIGHLIGHTS key for the poster designs)."""
-    words = [dict(en=w["en"], ar=w["ar"], ipa=w.get("ipa", ""), **({"def": w["def"]} if w.get("def") else {}),
+    hl = a WORD_HIGHLIGHTS key for the poster designs; hide = {(word index, part)} left out, see _hid;
+    memo = a dict kept between drawings of this very page, see _again)."""
+    words = [dict(j=j, en=w["en"], ar=w["ar"], ipa=w.get("ipa", ""), **({"def": w["def"]} if w.get("def") else {}),
                   **({"alts": list(w["alts"])} if len(w.get("alts") or []) > 1 else {}))
-             for w in page.get("words", [])][:6]
+             for j, w in enumerate(page.get("words", []))][:6]
     if not words:
         raise ValueError("a post needs at least one word")
     pg = dict(title=page.get("title", ""), sub=page.get("sub", ""), words=words)
     fn = _DRAW.get(style, _DRAW[DEFAULT_STYLE])
-    use_fonts(fonts, en_font, ar_font)
-    own = palette in (OWN, "", None) or palette not in DUOS
-    _OPT.update(recolour=not own and palette not in MONO_SETS,
-                layout=layout if layout in dict((v, v) for _, v in LAYOUTS) else "side",
-                hl=hl if hl in dict((v, v) for _, v in WORD_HIGHLIGHTS) else "glow")
-    try:
-        return fn(pg, DEFAULT_PALETTE if own else palette, handle or "", n, of).convert("RGB")
-    finally:
-        use_fonts(0)
-        _OPT.clear()
+    with _LOCK:
+        use_fonts(fonts, en_font, ar_font)
+        own = palette in (OWN, "", None) or palette not in DUOS
+        _OPT.update(recolour=not own and palette not in MONO_SETS,
+                    layout=layout if layout in dict((v, v) for _, v in LAYOUTS) else "side",
+                    hl=hl if hl in dict((v, v) for _, v in WORD_HIGHLIGHTS) else "glow",
+                    hide=hide, memo=memo)
+        try:
+            return fn(pg, DEFAULT_PALETTE if own else palette, handle or "", n, of).convert("RGB")
+        finally:
+            use_fonts(0)
+            _OPT.clear()
 
 
 # ---------------------------------------------------------------- a whole sheet -> posts

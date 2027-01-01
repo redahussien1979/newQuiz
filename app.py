@@ -5,6 +5,7 @@ Run:  python app.py   (opens http://127.0.0.1:7860 in your browser)
 import copy
 import hashlib
 import datetime as dt
+import html
 import inspect
 import json
 import os
@@ -12,7 +13,9 @@ import re
 import shutil
 import threading
 import time
+import urllib.parse
 import zipfile
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 # The app talks to itself on this computer: never through a proxy / VPN (Gradio checks http://127.0.0.1 at start-up and
 # stopped with "When localhost is not accessible …" when a system proxy caught that request).
@@ -62,6 +65,8 @@ from engine import text_batch
 from engine import vocab_batch
 from engine import word_import
 from engine import word_posts
+from engine import post_video
+from engine import post_voices as pvoice
 from engine.list_designs import EX_STYLES, HIDE_STYLES, WAIT_STYLES, PALETTE_CHOICES, font_choices
 from engine.word_list import BOARD_CHOICES, CHALK_COLOR_CHOICES, HIGHLIGHTS, MARKS
 from engine.know_country import video as kc_video
@@ -204,6 +209,11 @@ One question per block, 3 or 4 options, a `*` after the correct one, optional `>
 - The word is highlighted in the example automatically; `*stars*` choose other words.
 - Every render also saves a **cover picture** next to the video. 5 items ≈ 60 s at Normal pace; the preview warns
   above 60 s (Facebook Reels).
+- **🖼️ Image posts → 🎬 Videos with my voice:** the pictures as videos, each word writing itself in while it is read. Every
+  word of the sheet is in one table: pick a voice, *Make voices*, then listen and approve (**Space** listen · **Enter**
+  approve and hear the next · **R** new take · **← →** earlier takes). Any word can have another voice, be read
+  differently (✏️) or use your own MP3: drop files on a word, or many at once (named after the word, or numbered). An
+  approved voice is kept, whatever you change later. This page has its own ElevenLabs settings, music and volumes.
 - **📊 Excel batch:** one item per row, one video per group (or in sheet order), lesson numbers count up.
 - **Word list page** (`type: list`): up to 6 words with their Arabic meanings on one page, read one after another
   with clips `w1_1`, `w1_2` … — the word being read lights up. Six designs in 📃 Word list: **Editorial**
@@ -813,6 +823,77 @@ button {user-select: none; -webkit-user-select: none;}
 #nw-tx-box .nw-c3 {--c: #d4a20b;} #nw-tx-box .nw-c4 {--c: #8e4ec6;} #nw-tx-box .nw-c5 {--c: #f76b15;}
 #nw-tx-box .nw-c6 {--c: #0797b9;} #nw-tx-box .nw-c7 {--c: #d6409f;}
 #qi-font-arrows {gap: 6px;} #qi-font-arrows button {flex: 1 1 0; height: 100%; font-size: 15px;}
+#pv-tab {position: relative; border-radius: var(--radius-lg);}
+#pv-tab button, .pv-pop button {cursor: pointer; font: inherit; color: inherit; background: none; border: 0; padding: 0;}
+#pv-tab svg, #pv-tab svg *, #pv-tab button span, #pv-tab button small, #pv-tab i {color: inherit;}
+#pv-tab button:disabled, .pv-pop button:disabled {opacity: .4; cursor: default;}
+#pv-tab svg, .pv-pop svg {width: 18px; height: 18px; flex: none; display: block;}
+#pv-tab.pv-drop, #pv-tab tr.pv-drop td {background: color-mix(in srgb, #16a34a 14%, transparent);}
+.pv-bar {display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px;}
+.pv-gap {flex: 1 1 0; margin-left: -8px;}
+#pv-tab .pv-btn, #pv-tab .pv-voice {display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
+  border: 1px solid var(--border-color-primary); border-radius: 8px; background: var(--background-fill-primary);
+  font-size: .88rem; white-space: nowrap;}
+#pv-tab .pv-btn:hover:not(:disabled), #pv-tab .pv-voice:hover {border-color: #94a3b8;}
+#pv-tab .pv-go {background: #ea580c; border-color: #ea580c; color: #fff; font-weight: 600;}
+#pv-tab .pv-red {border-color: #dc2626; color: #dc2626;}
+#pv-tab .pv-main {height: 44px; text-align: left;}
+#pv-tab .pv-main span {font-weight: 600; line-height: 1.2;}
+#pv-tab .pv-main small {display: block; font-weight: 400; font-size: .72rem; opacity: .7;}
+.pv-prog {flex: 0 1 120px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--border-color-primary);}
+.pv-prog i {display: block; height: 100%; border-radius: 4px; background: #16a34a; transition: width .25s;}
+.pv-cnt {font-size: .88rem;} .pv-chk {font-size: .82rem; display: inline-flex; gap: 5px; align-items: center;}
+.pv-msg {font-size: .88rem; margin: -2px 0 10px; padding: 7px 11px; border-radius: 8px; border: 1px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 12%, transparent);}
+.pv-list {max-height: max(300px, calc(100vh - 380px)); overflow-y: auto; border: 1px solid var(--border-color-primary); border-radius: 10px;}
+#pv-tab table {width: 100%; border: 0 !important; border-collapse: collapse; margin: 0; table-layout: auto; font-size: .92rem;}
+#pv-tab th {position: sticky; top: 0; z-index: 1; text-align: left; font-size: .74rem; font-weight: 600; padding: 7px 6px;
+  background: var(--background-fill-secondary); color: var(--body-text-color-subdued); border: 0;}
+#pv-tab td {padding: 7px 6px; border: 0; border-top: 1px solid var(--border-color-primary); vertical-align: middle;}
+#pv-tab tr.pv-new td {border-top: 2px solid #94a3b8;}
+#pv-tab tr {border: 0; outline: none; background: transparent;}
+#pv-tab tbody tr.pv-on td {background: color-mix(in srgb, #2563eb 8%, transparent);}
+#pv-tab tbody tr.pv-on td:first-child {box-shadow: inset 3px 0 0 #2563eb;}
+#pv-tab td.pv-i {width: 30px; text-align: center; font-size: .8rem; color: var(--body-text-color-subdued);}
+#pv-tab .pv-w {width: 99%; max-width: 0; line-height: 1.4;}
+#pv-tab .pv-w div {display: flex; gap: 12px; align-items: baseline;} #pv-tab .pv-w b {white-space: nowrap;}
+#pv-tab .pv-w span, #pv-tab .pv-w small {overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+#pv-tab .pv-w span {font-size: .9rem; opacity: .85; min-width: 0;}
+#pv-tab .pv-w small {display: block; font-size: .78rem; color: inherit; opacity: .68;}
+#pv-tab .pv-w small.pv-err {color: #dc2626; opacity: 1; white-space: normal;}
+#pv-tab .pv-say {width: 100%; height: 32px; padding: 0 9px; border: 2px solid #2563eb; border-radius: 7px; font: inherit;
+  background: var(--input-background-fill); color: inherit;}
+#pv-tab .pv-b, .pv-pop .pv-b {display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;}
+#pv-tab .pv-b:hover, .pv-pop .pv-b:hover:not(:disabled) {background: color-mix(in srgb, currentColor 10%, transparent);}
+#pv-tab .pv-play {width: 36px; height: 36px; border-radius: 50%; background: #2563eb; color: #fff;}
+#pv-tab .pv-play:hover {background: #1d4ed8;} #pv-tab tr.pvs-none .pv-play {background: #94a3b8;}
+#pv-tab td .pv-voice {height: 30px; padding: 0 5px 0 10px;} #pv-tab td .pv-voice span {max-width: 130px; overflow: hidden;
+  text-overflow: ellipsis;}
+#pv-tab .pv-t, #pv-tab .pv-x {white-space: nowrap;} #pv-tab .pv-t em {font-style: normal; font-size: .8rem;}
+#pv-tab .pv-t .pv-b {width: 20px; font-size: 1.1rem;}
+#pv-tab .pv-ok {display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 104px; height: 34px;
+  border-radius: 8px; border: 1px solid #16a34a; color: #15803d; font-weight: 600; font-size: .88rem;}
+#pv-tab .pv-ok:hover {background: color-mix(in srgb, #16a34a 12%, transparent);}
+#pv-tab tr.pvs-ok .pv-ok {background: #16a34a; color: #fff;}
+#pv-tab tr.pvs-none .pv-ok, #pv-tab tr.pvs-busy .pv-ok {border-color: var(--border-color-primary); color: inherit;}
+.dark #pv-tab tr.pvs-ready .pv-ok {color: #4ade80;}
+.pv-lab {flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; white-space: nowrap;}
+p.pv-none {padding: 18px; text-align: center; opacity: .75; margin: 0;}
+.pv-keys {font-size: .76rem; margin: 8px 2px 0; color: var(--body-text-color-subdued);}
+.pv-keys kbd {font: inherit; border: 1px solid var(--border-color-primary); border-radius: 4px; padding: 0 5px; margin-left: 5px;}
+.pv-spin {display: inline-block; width: 15px; height: 15px; border-radius: 50%; border: 2px solid currentColor;
+  border-right-color: transparent; animation: pv-spin .7s linear infinite;}
+@keyframes pv-spin {to {transform: rotate(360deg);}}
+.pv-pop {position: fixed; z-index: 1000; width: 340px; display: flex; flex-direction: column; border-radius: 12px;
+  border: 1px solid var(--border-color-primary); background: var(--background-fill-primary); color: var(--body-text-color);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .22); overflow: hidden; font-family: var(--font); font-size: .9rem;}
+.pv-pop .pv-find {margin: 8px; height: 36px; padding: 0 10px; border: 1px solid var(--border-color-primary); border-radius: 8px;
+  background: var(--input-background-fill); color: inherit; font: inherit; flex: none;}
+.pv-vs {overflow-y: auto; padding: 0 6px 6px;}
+.pv-v {display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; cursor: pointer;}
+.pv-v:hover {background: color-mix(in srgb, #2563eb 9%, transparent);}
+.pv-v.pv-vc {background: color-mix(in srgb, #16a34a 14%, transparent);}
+.pv-v small {display: block; font-size: .74rem; opacity: .7;} .pv-v span {line-height: 1.25;}
 """
 
 # 📰 English in News transcript (`news_words.view_html`): marks change in the page at once — click = key word, drag =
@@ -913,8 +994,313 @@ NW_PICK_JS = """<script>
   });
 })();
 </script>"""
+# 🖼️ Image posts → 🎬 Videos: the table of words (voice, listen, approve). It lives in the browser, so a click answers at
+# once: #pv-tab is drawn from the JSON the server puts in the hidden #pv-data, and every action goes back through a
+# hidden box — #pv-ops (quick: approve, another take …) or #pv-make (ElevenLabs reads something). Until the server has
+# answered an action (`acks`), the row shows what was clicked (`pend`); an older answer never overwrites a newer one
+# (`v`). The clips are played from their files, the next one is fetched ahead.
+PV_JS = """<script>
+(() => {
+  if (window.__pv) return;
+  window.__pv = true;
+  const S = {d: null, v: 0, n: 0, pend: {}, acks: new Set(), cur: null, auto: null, play: null, next: true, pop: null,
+             edit: null, note: '', id: Math.random().toString(36).slice(2) + '-'};
+  const A = new Audio(), ahead = {};
+  const I = (p, f) => '<svg viewBox="0 0 24 24" ' + (f ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"') + '>' + p + '</svg>';
+  const IC = {play: I('<path d="M8 5.5v13l11-6.5z"/>', 1), stop: I('<rect x="7" y="6" width="3.6" height="12" rx="1"/>' +
+      '<rect x="13.4" y="6" width="3.6" height="12" rx="1"/>', 1),
+    again: I('<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.5"/>'),
+    edit: I('<path d="M4 20h4L19 9l-4-4L4 16z"/>'), clip: I('<path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4h14v-4"/>'),
+    ok: I('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), mic: I('<rect x="9" y="3.5" width="6" height="11" rx="3"/>' +
+      '<path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>'), down: I('<path d="M7 10l5 5 5-5"/>')};
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;',
+                                                                       '"': '&quot;'}[c]));
+  const tab = () => document.getElementById('pv-tab');
+  const row = k => S.d && S.d.rows.find(r => r.key === k);
+  const view = r => Object.assign({}, r, (S.pend[r.key] || {}).as);
+  const left = () => S.d.rows.map(view).filter(r => r.state === 'ready' && !r.busy);
+
+  // ---------------------------------------------------------------- to the server
+  const box = {'pv-ops': {q: [], t: 0}, 'pv-make': {q: [], t: 0}};
+  function flush(id) {
+    const b = box[id], t = document.querySelector('#' + id + ' textarea, #' + id + ' input');
+    b.t = 0;
+    if (!b.q.length) return;
+    if (!t) { b.t = setTimeout(() => flush(id), 200); return; }
+    t.value = JSON.stringify(b.q); b.q = [];
+    t.dispatchEvent(new Event('input', {bubbles: true}));
+    b.t = setTimeout(() => flush(id), 140);           // the next actions go together in a moment
+  }
+  function send(op, as) {                             // as = what the row shows until the answer is here
+    op.n = S.id + ++S.n;
+    if (as && op.k) S.pend[op.k] = {n: op.n, as};
+    const id = op.slow ? 'pv-make' : 'pv-ops';
+    box[id].q.push(op);
+    if (!box[id].t) box[id].t = setTimeout(() => flush(id), 15);
+    draw();
+  }
+
+  // ---------------------------------------------------------------- listening
+  function fetchAhead(k) {
+    const rs = S.d.rows, i = rs.findIndex(r => r.key === k);
+    for (const r of rs.slice(i, i + 4)) for (const u of r.urls) if (!ahead[u]) {
+      ahead[u] = new Audio(); ahead[u].preload = 'auto'; ahead[u].src = u;
+    }
+  }
+  function quiet() { A.pause(); S.play = null; draw(); }
+  function say(urls, k) {
+    S.play = {k, urls, i: 0}; A.src = urls[0]; A.play().catch(() => {}); draw();
+  }
+  A.addEventListener('ended', () => {
+    const p = S.play;
+    if (!p) return;
+    if (++p.i < p.urls.length) setTimeout(() => { if (S.play === p) { A.src = p.urls[p.i]; A.play().catch(() => {}); } }, 140);
+    else { S.play = null; draw(); }
+  });
+  function listen(k, again) {
+    const r = view(row(k));
+    S.cur = k;
+    if (S.play && S.play.k === k && !again) return quiet();
+    if (r.busy) return;
+    if (r.state === 'none') { S.auto = k; A.pause(); S.play = null; return send({slow: 1, op: 'one', k}, {busy: true}); }
+    fetchAhead(k);
+    say(r.urls, k);
+  }
+  function go(k) {
+    S.cur = k; draw();
+    const e = tab().querySelector('.pv-on');
+    if (e) { e.focus({preventScroll: true}); e.scrollIntoView({block: 'nearest', behavior: 'smooth'}); }
+  }
+  function approve(k) {
+    const r = view(row(k));
+    if (r.busy) return;
+    if (r.state === 'none') return listen(k);
+    if (r.state === 'ok') return send({op: 'open', k}, {state: 'ready'});
+    send({op: 'ok', k}, {state: 'ok'});
+    const rs = S.d.rows.map(view), i = rs.findIndex(x => x.key === k);
+    const nx = rs.slice(i + 1).concat(rs.slice(0, i)).find(x => x.state === 'ready' && !x.busy);
+    if (S.next && nx) { go(nx.key); listen(nx.key, true); } else if (S.play) quiet();
+  }
+  function step(k, by) { S.auto = k; send({op: 'take', k, by}); }
+  function fresh(k) { S.auto = k; A.pause(); S.play = null; send({slow: 1, op: 'new', k}, {busy: true}); }
+
+  // ---------------------------------------------------------------- own recordings
+  async function upload(files, k) {
+    files = [...files].filter(f => /^(audio|video)\\//.test(f.type) || /\\.(mp3|wav|m4a|ogg|opus|flac|aac|webm)$/i.test(f.name));
+    if (!files.length) return;
+    S.note = 'Adding ' + files.length + ' recording' + (files.length > 1 ? 's' : '') + '…'; draw();
+    const c = window.gradio_config || {}, fd = new FormData();
+    files.forEach(f => fd.append('files', f));
+    try {
+      const a = await fetch((c.root || '') + (c.api_prefix || '/gradio_api') + '/upload', {method: 'POST', body: fd});
+      if (!a.ok) throw new Error(a.status);
+      const paths = await a.json();
+      S.note = '';
+      if (k) S.auto = k;
+      send({op: 'files', k: k || '', paths, names: files.map(f => f.name)});
+    } catch (e) { S.note = '⚠️ The recordings could not be added (' + e.message + ').'; draw(); }
+  }
+  function choose(k) {
+    const f = document.createElement('input');
+    f.type = 'file'; f.accept = 'audio/*'; f.multiple = !k;
+    f.onchange = () => upload(f.files, k);
+    f.click();
+  }
+
+  // ---------------------------------------------------------------- the voice menu
+  function menu(btn, kind, k) {
+    if (S.pop && S.pop.btn === btn.dataset.id) return shut();
+    shut();
+    const m = document.createElement('div');
+    m.className = 'pv-pop';
+    const cur = kind === 'row' ? (view(row(k)).voice || '') : S.d[kind];
+    const top = kind === 'row' ? [['', 'The voice for all words', S.d.names[S.d.main] || '', '']]
+      : kind === 'ar' ? [['', 'The same voice as the English', '', '']] : [];
+    m.innerHTML = '<input class="pv-find" placeholder="Search your voices — or paste a voice ID"><div class="pv-vs"></div>';
+    const list = m.querySelector('.pv-vs'), find = m.querySelector('.pv-find');
+    const fill = () => {
+      const q = find.value.trim().toLowerCase();
+      const vs = top.concat(S.d.voices).filter(v => !q || (v[1] + ' ' + v[2]).toLowerCase().includes(q) || v[0] === find.value.trim());
+      if (/^[A-Za-z0-9]{18,}$/.test(find.value.trim()) && !vs.length) vs.push([find.value.trim(), 'Use this voice ID', find.value.trim(), '']);
+      list.innerHTML = vs.map(v => '<div class="pv-v' + (v[0] === cur ? ' pv-vc' : '') + '" data-v="' + esc(v[0]) + '">' +
+        '<button class="pv-b pv-hear" data-u="' + esc(v[3]) + '" title="Hear this voice (free sample)"' + (v[3] ? '' : ' disabled') + '>' +
+        IC.play + '</button><span><b>' + esc(v[1]) + '</b><small>' + esc(v[2]) + '</small></span></div>').join('') ||
+        '<p class="pv-none">No voice found.' + (S.d.voices.length < 2 ? ' 🔄 Load my voices brings them from your account.' : '') + '</p>';
+    };
+    find.oninput = fill; fill();
+    m.onclick = e => {
+      const h = e.target.closest('.pv-hear'), v = e.target.closest('.pv-v');
+      if (h) { const on = S.play && S.play.u === h.dataset.u; quiet(); if (!on) { say([h.dataset.u], null); S.play.u = h.dataset.u; } return; }
+      if (!v) return;
+      shut();
+      if (kind === 'row') { S.auto = k; S.cur = k; send({slow: 1, op: 'voice', k, voice: v.dataset.v},
+        {busy: true, state: 'none', voice: v.dataset.v, said: S.d.names[v.dataset.v || S.d.main] || v.dataset.v}); }
+      else send({op: 'set', key: kind, voice: v.dataset.v});
+    };
+    m.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') shut();
+      if (e.key === 'Enter') { const f = list.querySelector('.pv-v'); if (f) f.click(); } };
+    document.body.appendChild(m);
+    const r = btn.getBoundingClientRect(), h = Math.min(380, window.innerHeight - 20);
+    m.style.maxHeight = h + 'px';
+    m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 348)) + 'px';
+    const hh = m.offsetHeight;
+    m.style.top = (r.bottom + 6 + hh < window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - hh)) + 'px';
+    S.pop = {m, btn: btn.dataset.id};
+    find.focus();
+    const c = list.querySelector('.pv-vc'); if (c) c.scrollIntoView({block: 'nearest'});
+  }
+  function shut() { if (S.pop) { S.pop.m.remove(); S.pop = null; } }
+  document.addEventListener('pointerdown', e => {
+    if (S.pop && !S.pop.m.contains(e.target) && !(e.target.closest && e.target.closest('[data-id="' + CSS.escape(S.pop.btn) + '"]'))) shut();
+  }, true);
+
+  // ---------------------------------------------------------------- drawing
+  function rowHtml(r, i) {
+    const on = S.play && S.play.k === r.key, st = r.busy ? 'busy' : r.state;
+    const w = S.edit === r.key
+      ? '<input class="pv-say" value="' + esc(r.say || r.en) + '" placeholder="What the voice should read">' +
+        '<small>Enter = read it this way · the picture does not change · empty = the word itself</small>'
+      : '<div title="' + esc(r.ar) + '"><b>' + esc(r.en) + '</b><span dir="rtl">' + esc(r.ar) + '</span></div>' + (r.error ?
+        '<small class="pv-err">⚠️ ' + esc(r.error) + '</small>' : (r.own || r.reads) ? '<small title="' + esc(r.reads) + '">' +
+        esc(r.own ? 'Your recording: ' + r.own : r.reads) + '</small>' : '');
+    return '<td class="pv-i">' + (i + 1) + '</td><td><button class="pv-b pv-play" data-a="play" title="Listen (Space)">' +
+      (r.busy ? '<i class="pv-spin"></i>' : on ? IC.stop : IC.play) + '</button></td><td class="pv-w">' + w + '</td>' +
+      '<td><button class="pv-voice" data-a="voice" data-id="r' + i + '" title="Another voice for this word"><span>' +
+      esc(r.said || 'Choose') + '</span>' + IC.down + '</button></td><td class="pv-t">' +
+      (r.takes > 1 ? '<button class="pv-b" data-a="prev" title="Another take (←)">‹</button><em>' + (r.take || '–') + '/' + r.takes +
+        '</em><button class="pv-b" data-a="next" title="Another take (→)">›</button>' : '') + '</td><td class="pv-x">' +
+      '<button class="pv-b" data-a="new" title="Read it again: a new take (R)">' + IC.again + '</button>' +
+      '<button class="pv-b" data-a="edit" title="Say it differently">' + IC.edit + '</button>' +
+      '<button class="pv-b" data-a="file" title="Use my own recording">' + IC.clip + '</button></td>' +
+      '<td><button class="pv-ok" data-a="ok">' + (st === 'ok' ? IC.ok + 'Approved' : st === 'busy' ? 'Reading…' :
+        st === 'none' ? 'Make voice' : 'Approve') + '</button></td>';
+  }
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  function headHtml(d, rs) {
+    const ok = rs.filter(r => r.state === 'ok' && !r.busy).length, todo = rs.filter(r => r.state === 'none' && !r.busy);
+    const ch = todo.reduce((a, r) => a + r.chars, 0), nl = left().length;
+    const chip = (id, label) => '<button class="pv-voice pv-main" data-a="' + id + '" data-id="' + id + '">' + IC.mic + '<span><small>' +
+      label + '</small>' + esc(d[id] ? d.names[d[id]] || d[id] : id === 'ar' ? 'The same voice' : 'Choose a voice') + '</span>' + IC.down + '</button>';
+    return '<div class="pv-bar">' + chip('main', 'Voice for all words') + (d.read.includes('ar') ? chip('ar', 'Voice for the Arabic') : '') +
+      '<span class="pv-gap"></span><button class="pv-btn" data-a="files">' + IC.clip + 'Add my recordings</button>' +
+      (d.making ? '<button class="pv-btn pv-red" data-a="halt"><i class="pv-spin"></i>Stop (' + d.making + ')</button>' :
+        '<button class="pv-btn pv-go" data-a="all"' + (todo.length && d.key ? '' : ' disabled') + '>' + IC.mic +
+        (todo.length ? 'Make ' + plural(todo.length, 'voice') + ' · ' + ch + ' characters' : 'All voices made') + '</button>') + '</div>' +
+      '<div class="pv-bar"><div class="pv-prog"><i style="width:' + (100 * ok / rs.length) + '%"></i></div><b class="pv-cnt">' + ok + ' of ' +
+      rs.length + ' approved</b><span class="pv-gap"></span><label class="pv-chk"><input type="checkbox" data-a="auto"' + (S.next ? ' checked' : '') +
+      '>Auto-play the next</label><button class="pv-btn" data-a="review"' + (nl ? '' : ' disabled') + '>' + IC.play +
+      'Listen' + (nl ? ' (' + nl + ' to check)' : '') + '</button><button class="pv-btn" data-a="okall"' + (nl ? '' : ' disabled') + '>' + IC.ok +
+      'Approve all</button></div>' + (S.note || d.msg ? '<div class="pv-msg">' + esc(S.note || d.msg) + '</div>' : '');
+  }
+  function draw() {
+    const t = tab(), d = S.d;
+    if (!t || !d) return;
+    const rs = d.rows.map(view);
+    if (!rs.length) {
+      if (t.dataset.k !== '-' + d.msg) { t.dataset.k = '-' + d.msg; t.innerHTML = '<p class="pv-none">' + esc(d.msg ||
+        'Upload your words sheet above: every word appears here, ready for its voice.') + '</p>'; }
+      return;
+    }
+    const keys = d.sheet + rs.map(r => r.key).join('|');
+    if (t.dataset.k !== keys) {                       // another list of words: the table is built again
+      t.dataset.k = keys;
+      t.innerHTML = '<div class="pv-head"></div><div class="pv-list"><table><thead><tr><th>#</th><th></th><th>Word</th><th>Voice</th>' +
+        '<th>Take</th><th></th><th></th></tr></thead><tbody>' + rs.map((r, i) => '<tr tabindex="-1" data-i="' + i + '"></tr>').join('') +
+        '</tbody></table></div><p class="pv-keys"><kbd>Space</kbd> listen <kbd>Enter</kbd> approve + next <kbd>R</kbd> new take ' +
+        '<kbd>←</kbd><kbd>→</kbd> takes <kbd>↑</kbd><kbd>↓</kbd> move · or drop MP3s on the table</p>';
+    }
+    const h = t.querySelector('.pv-head'), hh = headHtml(d, rs);
+    if (h.__h !== hh) { h.innerHTML = hh; h.__h = hh; }
+    t.querySelectorAll('tbody tr').forEach((tr, i) => {
+      const r = rs[i], many = rs[rs.length - 1].post + 1 < rs.length;   // a line between two posts of several words
+      const post = many && i && r.post !== rs[i - 1].post ? ' pv-new' : '';
+      const c = 'pvs-' + (r.busy ? 'busy' : r.state) + (S.cur === r.key ? ' pv-on' : '') + (r.error ? ' pv-bad' : '') + post;
+      if (tr.className !== c) tr.className = c;
+      const html = rowHtml(r, i);
+      if (tr.__h !== html) { tr.__h = html; tr.innerHTML = html; }
+    });
+  }
+  function arrived(e) {
+    let d;
+    try { d = JSON.parse(e.textContent); } catch (x) { return; }
+    S.seen = e.dataset.v;
+    (d.acks || []).forEach(n => S.acks.add(n));
+    for (const k in S.pend) if (S.acks.has(S.pend[k].n)) delete S.pend[k];
+    d.names = Object.fromEntries(d.voices.map(v => [v[0], v[1]]));
+    if (d.v > S.v) { S.v = d.v; S.d = d; }
+    draw();
+    const r = S.auto && row(S.auto);
+    if (r && !S.pend[r.key] && !r.busy) {
+      S.auto = null;
+      if (r.state !== 'none') listen(r.key, true);
+    }
+  }
+  new MutationObserver(() => {
+    const e = document.querySelector('#pv-data .pv-d'), t = tab();
+    if (e && e.dataset.v !== S.seen) arrived(e);      // Gradio replaces the element, or only its text
+    if (t && !t.__on) { t.__on = true; listenTo(t); draw(); }
+  }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true,
+                                        attributeFilter: ['data-v']});
+
+  // ---------------------------------------------------------------- clicks and keys
+  function act(a, k, el) {
+    if (a === 'play') listen(k);
+    else if (a === 'ok') approve(k);
+    else if (a === 'new') fresh(k);
+    else if (a === 'prev' || a === 'next') step(k, a === 'prev' ? -1 : 1);
+    else if (a === 'voice') menu(el, 'row', k);
+    else if (a === 'main' || a === 'ar') menu(el, a);
+    else if (a === 'file') choose(k);
+    else if (a === 'files') choose('');
+    else if (a === 'edit') { S.edit = S.edit === k ? null : k; draw(); const f = tab().querySelector('.pv-say'); if (f) { f.focus(); f.select(); } }
+    else if (a === 'all') { S.d.making = 'starting'; send({slow: 1, op: 'all'}); }
+    else if (a === 'halt') send({op: 'halt'});
+    else if (a === 'okall') send({op: 'okall'});
+    else if (a === 'auto') S.next = el.checked;
+    else if (a === 'review') { const r = left()[0]; if (r) { go(r.key); listen(r.key, true); } }
+  }
+  function listenTo(t) {
+    t.addEventListener('click', e => {
+      const tr = e.target.closest('tbody tr'), b = e.target.closest('[data-a]'), k = tr ? S.d.rows[+tr.dataset.i].key : null;
+      if (tr && !e.target.closest('input')) { S.cur = k; draw(); if (!b || b.dataset.a !== 'edit') tr.focus({preventScroll: true}); }
+      if (b && !b.disabled) act(b.dataset.a, k, b);
+    });
+    t.addEventListener('keydown', e => {
+      const f = e.target.closest('.pv-say');
+      if (f) {
+        e.stopPropagation();
+        if (e.key === 'Escape') { S.edit = null; draw(); }
+        if (e.key === 'Enter') {
+          const k = S.edit, r = row(k), v = f.value.trim();
+          S.edit = null; S.auto = k;
+          send({slow: 1, op: 'say', k, text: v === r.en ? '' : v}, {busy: true});
+          go(k);
+        }
+        return;
+      }
+      if (e.target.tagName !== 'TR' || !S.cur || e.ctrlKey || e.metaKey || e.altKey) return;
+      const i = S.d.rows.findIndex(r => r.key === S.cur), to = S.d.rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (e.key === ' ') listen(S.cur);
+      else if (e.key === 'Enter') approve(S.cur);
+      else if (e.key === 'r' || e.key === 'R') fresh(S.cur);
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { if (row(S.cur).takes > 1) step(S.cur, e.key === 'ArrowLeft' ? -1 : 1); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (to) go(to.key); }
+      else return;
+      e.preventDefault();
+    });
+    const over = e => { const tr = e.target.closest && e.target.closest('tbody tr');
+      t.querySelectorAll('.pv-drop').forEach(x => x.classList.remove('pv-drop')); return tr; };
+    t.addEventListener('dragover', e => { if (!S.d || !S.d.rows.length) return; e.preventDefault(); const tr = over(e);
+      (e.dataTransfer.items.length === 1 && tr ? tr : t).classList.add('pv-drop'); t.classList.toggle('pv-drop', !(e.dataTransfer.items.length === 1 && tr)); });
+    t.addEventListener('dragleave', e => { if (!t.contains(e.relatedTarget)) { over(e); t.classList.remove('pv-drop'); } });
+    t.addEventListener('drop', e => { e.preventDefault(); const tr = over(e); t.classList.remove('pv-drop');
+      const fs = e.dataTransfer.files; upload(fs, fs.length === 1 && tr ? S.d.rows[+tr.dataset.i].key : ''); });
+  }
+})();
+</script>"""
 PREVIEW_H = "calc(100vh - 404px)"
-POST_H = "calc(100vh - 150px)"  # the square post preview takes the whole right column
+POST_H = "calc(100vh - 215px)"  # the post preview (picture / video) takes the whole right column
 
 
 def project_bar():
@@ -1066,10 +1452,15 @@ def preview_panel(tpl, posts=False, words_video=False, idiom_cards=False, torn_p
     with gr.Column(scale=2, min_width=340, elem_classes="preview-col"):
         if posts:
             with gr.Column(visible=False) as post_col:
-                gr.Markdown("**🖼️ Post preview** — the first post, redrawn on every change")
-                post_img = gr.Image(type="pil", format="png", height=POST_H, show_label=False, interactive=False)
+                with gr.Tabs(selected="pic") as post_tabs:
+                    with gr.Tab("🖼️ Post preview", id="pic"):
+                        post_img = gr.Image(type="pil", format="png", height=POST_H, show_label=False,
+                                            interactive=False)
+                    with gr.Tab("🎞️ Video", id="vid"):
+                        post_vid = gr.Video(height=POST_H, show_label=False, autoplay=True)
                 post_info = gr.Markdown(elem_classes="info-line")
-            extra = dict(post_col=post_col, post_img=post_img, post_info=post_info)
+            extra = dict(post_col=post_col, post_img=post_img, post_info=post_info, post_tabs=post_tabs,
+                         post_vid=post_vid)
         if words_video:
             with gr.Column(visible=False) as wv_col:
                 extra["wv"] = _preview_widgets("wordsvideo")
@@ -1924,62 +2315,128 @@ def wl_import_ui():
 
 
 def posts_ui():
-    """🖼️ Image posts sub-tab (English Words): its own sheet + the post designs."""
-    with gr.Row(equal_height=True):
-        gr.Markdown(POSTS_HELP)
-        tpl = _wl_template_path()
-        gr.DownloadButton("⬇️ Excel template", value=tpl, visible=bool(tpl), size="sm", min_width=130, scale=0)
-    sheet = gr.File(type="filepath", file_types=[".xlsx", ".xlsm", ".csv"], label="Words sheet (.xlsx or .csv)",
-                    height=110)
-    tab = gr.Dropdown([], label="Sheet (tab)", visible=False, info="The workbook's tabs — pick the one with the words.")
+    """🖼️ Image posts sub-tab (English Words): its own sheet, then the pictures (the post designs) and the same pictures
+    as videos."""
     with gr.Row():
-        title = gr.Textbox(label="Post title (optional)", placeholder="Everyday Idioms",
-                           info="For posts without a Title in the sheet · {n} = the post number")
-        sub = gr.Textbox(label="Post subtitle (optional)", placeholder="تعابير يومية", rtl=True)
-    with gr.Row():
-        p_style = gr.Dropdown(word_posts.STYLES, value=word_posts.DEFAULT_STYLE, label="Design",
-                              info="Highlighter = marker + red-pen loop · Brush strokes = watercolour · Swoosh = "
-                                   "brush-pen underline · Washi tape · Soft highlight = app-style tint · "
-                                   "Pencil = coloured-pencil shading · Document = the words on one page "
-                                   "(page-icon look) · Sky cards = light-blue rows (best with Sky page colours) · "
-                                   "Swiss = strict grid, big numbers · Chat = a messaging-app screen · "
-                                   "Torn paper = blue torn edges, red Arabic, centred · Colour match = every word on its own "
-                                   "colour mark (pastel, watercolour, crayon, paper tape, ink wash), its Arabic in "
-                                   "the same colour")
-        p_pal = gr.Dropdown(word_posts.palette_choices(), value="own", label="Colours",
-                            info="Design's own colours = each design as designed · a colour set recolours the whole "
-                                 "design (marker, strokes, tape, paper, clouds, words, bars, glow)")
-    with gr.Row():
-        p_font = gr.Dropdown(word_posts.FONT_CHOICES, value=0, label="Fonts",
-                             info="10 ready English + Arabic pairs (all included, free to use) — or each design's "
-                                  "own fonts. The pronunciation (IPA) keeps its own font.")
-        p_lay = gr.Dropdown(word_posts.LAYOUTS, value="side", label="Arrangement",
-                            info="Side by side, or each word centred with its meaning under it. Long idioms switch "
-                                 "to stacked rows by themselves (bigger type). Torn paper / Clouds are always "
-                                 "stacked; Chat keeps its bubbles")
-    en_menu, ar_menu = word_posts.font_menus()
-    with gr.Row():
-        p_fen = gr.Dropdown(en_menu, value="", label="English font (any)",
-                            info="Any font of your library — also the ones added in 🎨 Style & sound → 🔤 Font "
-                                 "(restart the app to see new ones)")
-        p_far = gr.Dropdown(ar_menu, value="", label="Arabic font (any)",
-                            info="Any library font that writes Arabic")
-    p_hl = gr.Dropdown(word_posts.WORD_HIGHLIGHTS, value="glow", label="Word highlight (Clouds · Torn paper)",
-                       info="How the English word is marked: soft glow, marker, watercolour brush, solid label, "
-                            "swoosh, underline, outline box, pen circle — or none")
-    with gr.Row():
-        p_per = gr.Slider(1, word_posts.POST_MAX, value=4, step=1, label="Words per post")
-        p_handle = gr.Textbox(label="Your handle (optional)", placeholder="@yourpage",
-                              info="Written at the bottom of every post, with the post number (1 / 5)")
-    with gr.Row():
-        p_prev = gr.Button("👁️ Preview the first post", min_width=150)
-        p_go = gr.Button("🖼️ Make all posts", variant="primary", min_width=150)
-    p_info = gr.Markdown()
-    p_gal = gr.Gallery(label="Posts", columns=4, height=420, visible=False, object_fit="contain")
-    p_zip = gr.DownloadButton("📦 Download all posts (.zip)", visible=False, variant="primary")
+        sheet = gr.File(type="filepath", file_types=[".xlsx", ".xlsm", ".csv"], label="Words sheet (.xlsx or .csv)",
+                        height=110, scale=2)
+        tab = gr.Dropdown([], label="Sheet (tab)", visible=False, scale=1,
+                          info="The workbook's tabs — pick the one with the words.")
+    with gr.Tabs():
+        with gr.Tab("🖼️ Pictures"):
+            with gr.Row(equal_height=True):
+                gr.Markdown(POSTS_HELP)
+                tpl = _wl_template_path()
+                gr.DownloadButton("⬇️ Excel template", value=tpl, visible=bool(tpl), size="sm", min_width=130, scale=0)
+            with gr.Row():
+                title = gr.Textbox(label="Post title (optional)", placeholder="Everyday Idioms",
+                                   info="For posts without a Title in the sheet · {n} = the post number")
+                sub = gr.Textbox(label="Post subtitle (optional)", placeholder="تعابير يومية", rtl=True)
+            with gr.Row():
+                p_style = gr.Dropdown(word_posts.STYLES, value=word_posts.DEFAULT_STYLE, label="Design",
+                                      info="Highlighter = marker + red-pen loop · Brush strokes = watercolour · Swoosh = "
+                                           "brush-pen underline · Washi tape · Soft highlight = app-style tint · "
+                                           "Pencil = coloured-pencil shading · Document = the words on one page "
+                                           "(page-icon look) · Sky cards = light-blue rows (best with Sky page colours) · "
+                                           "Swiss = strict grid, big numbers · Chat = a messaging-app screen · "
+                                           "Torn paper = blue torn edges, red Arabic, centred · Colour match = every word on its own "
+                                           "colour mark (pastel, watercolour, crayon, paper tape, ink wash), its Arabic in "
+                                           "the same colour")
+                p_pal = gr.Dropdown(word_posts.palette_choices(), value="own", label="Colours",
+                                    info="Design's own colours = each design as designed · a colour set recolours the whole "
+                                         "design (marker, strokes, tape, paper, clouds, words, bars, glow)")
+            with gr.Row():
+                p_font = gr.Dropdown(word_posts.FONT_CHOICES, value=0, label="Fonts",
+                                     info="10 ready English + Arabic pairs (all included, free to use) — or each design's "
+                                          "own fonts. The pronunciation (IPA) keeps its own font.")
+                p_lay = gr.Dropdown(word_posts.LAYOUTS, value="side", label="Arrangement",
+                                    info="Side by side, or each word centred with its meaning under it. Long idioms switch "
+                                         "to stacked rows by themselves (bigger type). Torn paper / Clouds are always "
+                                         "stacked; Chat keeps its bubbles")
+            en_menu, ar_menu = word_posts.font_menus()
+            with gr.Row():
+                p_fen = gr.Dropdown(en_menu, value="", label="English font (any)",
+                                    info="Any font of your library — also the ones added in 🎨 Style & sound → 🔤 Font "
+                                         "(restart the app to see new ones)")
+                p_far = gr.Dropdown(ar_menu, value="", label="Arabic font (any)",
+                                    info="Any library font that writes Arabic")
+            p_hl = gr.Dropdown(word_posts.WORD_HIGHLIGHTS, value="glow", label="Word highlight (Clouds · Torn paper)",
+                               info="How the English word is marked: soft glow, marker, watercolour brush, solid label, "
+                                    "swoosh, underline, outline box, pen circle — or none")
+            with gr.Row():
+                p_per = gr.Slider(1, word_posts.POST_MAX, value=4, step=1, label="Words per post")
+                p_handle = gr.Textbox(label="Your handle (optional)", placeholder="@yourpage",
+                                      info="Written at the bottom of every post, with the post number (1 / 5)")
+            with gr.Row():
+                p_prev = gr.Button("👁️ Preview the first post", min_width=150)
+                p_go = gr.Button("🖼️ Make all posts", variant="primary", min_width=150)
+            p_info = gr.Markdown()
+            p_gal = gr.Gallery(label="Posts", columns=4, height=420, visible=False, object_fit="contain")
+            p_zip = gr.DownloadButton("📦 Download all posts (.zip)", visible=False, variant="primary")
+        with gr.Tab("🎬 Videos with my voice") as vid_tab:
+            vid = post_videos_ui()
     return dict(sheet=sheet, tab=tab, title=title, sub=sub, p_style=p_style, p_pal=p_pal, p_per=p_per,
                 p_font=p_font, p_lay=p_lay, p_fen=p_fen, p_far=p_far, p_hl=p_hl, p_handle=p_handle, p_prev=p_prev,
-                p_go=p_go, p_info=p_info, p_gal=p_gal, p_zip=p_zip)
+                p_go=p_go, p_info=p_info, p_gal=p_gal, p_zip=p_zip, vid=dict(vid, tab=vid_tab))
+
+
+PV_HELP = ("**The pictures as videos**, in the design of 🖼️ Pictures: each word writes itself in while your voice reads it. "
+           "**1** pick a voice and press *Make voices* · **2** listen and approve · **3** make the videos.")
+
+
+def post_videos_ui():
+    """🎬 Videos with my voice (inside 🖼️ Image posts): the table of words + this page's own sound settings. Nothing
+    here is shared with the other pages."""
+    s = pvoice.load(DATA_DIR)["settings"]
+    gr.Markdown(PV_HELP)
+    with gr.Accordion("🔑 ElevenLabs — only for this page, saved on this computer", open=not s["api_key"]) as acc:
+        with gr.Row(equal_height=True):
+            key = gr.Textbox(value=s["api_key"], type="password", label="ElevenLabs API key", scale=3,
+                             info="elevenlabs.io → your profile → API keys")
+            load_v = gr.Button("🔄 Load my voices", min_width=150, scale=1)
+        with gr.Row():
+            model = gr.Dropdown(el.model_choices(DATA_DIR, s["model"]), value=s["model"], allow_custom_value=True,
+                                label="Model")
+            speed = gr.Slider(0.7, 1.2, value=s["speed"], step=0.05, label="Speed")
+        with gr.Row():
+            stab = gr.Slider(0, 1, value=s["stability"], step=0.05, label="Stability",
+                             info="Lower = more expressive, higher = steadier")
+            sim = gr.Slider(0, 1, value=s["similarity"], step=0.05, label="Similarity to the voice")
+    with gr.Row(equal_height=True, elem_classes="opt-row"):
+        gr.Markdown("**The voice reads**", elem_classes="pv-lab")
+        read = gr.CheckboxGroup(pvoice.PARTS, value=s["read"], container=False, show_label=False, scale=6)
+    gr.HTML('<div id="pv-tab"></div>')
+    data = gr.HTML(elem_id="pv-data", elem_classes="nw-hide")
+    ops = gr.Textbox(elem_id="pv-ops", elem_classes="nw-hide", show_label=False, container=False)
+    slow = gr.Textbox(elem_id="pv-make", elem_classes="nw-hide", show_label=False, container=False)
+    gr.Markdown("**🎬 The videos**")
+    with gr.Row():
+        size = gr.Dropdown(post_video.SIZES, value="square", label="Size",
+                           info="Square = just the picture · vertical = Reels, Shorts, TikTok")
+        per = gr.Number(value=1, precision=0, minimum=0, label="Posts per video",
+                        info="1 = a video for every post · 0 = all posts in one video")
+        motion = gr.Dropdown(post_video.MOTIONS, value="write", label="Movement")
+    with gr.Row():
+        pause = gr.Slider(0, 3, value=0.8, step=0.1, label="Pause after each word (s)")
+        v_gain = gr.Slider(0, 2, value=1.0, step=0.05, label="Voice volume")
+        sounds = gr.Checkbox(value=True, label="Soft pop when a word appears")
+    with gr.Row():
+        music = gr.Dropdown(post_video.MUSIC, value="None", label="Background music",
+                            info="It goes down by itself while the voice speaks")
+        m_gain = gr.Slider(0, 2, value=1.0, step=0.05, label="Music volume")
+        m_file = gr.File(type="filepath", file_types=["audio"], label="Or your own music", height=90)
+    note = gr.Markdown()
+    with gr.Row():
+        prev = gr.Button("▶️ Try the first video", min_width=150)
+        go = gr.Button("🎬 Make the videos", variant="primary", interactive=False, min_width=200)
+        halt = gr.Button("⏹ Stop", variant="stop", min_width=80, scale=0)
+    zipb = gr.DownloadButton("📦 Download all (.zip)", visible=False, variant="primary")
+    files = gr.File(label="Your videos — each one appears here as soon as it is ready", file_count="multiple",
+                    visible=False, height=260)
+    return dict(acc=acc, key=key, load_v=load_v, model=model, speed=speed, stab=stab, sim=sim, read=read, data=data,
+                ops=ops, slow=slow, size=size, per=per, motion=motion, pause=pause, v_gain=v_gain, sounds=sounds,
+                music=music, m_gain=m_gain, m_file=m_file, note=note, prev=prev, go=go, halt=halt, zip=zipb,
+                files=files)
 
 
 def wire_wl_import(ui, pv, fields, items_box, audio_box):
@@ -2134,6 +2591,298 @@ def wire_posts(ui, pv):
     ui["sheet"].change(fill_tabs, ui["sheet"], ui["tab"], show_progress="hidden")
     gr.on(triggers=[c.change for c in p_inputs + p_look], fn=live, inputs=p_inputs + p_look,
           outputs=[pv["post_img"], pv["post_info"]], trigger_mode="always_last")
+    wire_post_videos(ui["vid"], pv, p_inputs, p_look, post_pages)
+
+
+_pv_sheets = {}                       # the words of the sheet on screen: a click must not read the Excel again
+_pv_clock, _pv_lock = [0], threading.Lock()
+_pv_done = {}                         # the actions already carried out (some Gradio versions send each one twice)
+
+
+def _pv_words(sheet, tab):
+    if not sheet or not os.path.isfile(sheet):
+        return []
+    key, stamp = (sheet, tab or None), os.path.getmtime(sheet)
+    if _pv_sheets.get(key, (None,))[0] != stamp:
+        if len(_pv_sheets) > 20:
+            _pv_sheets.clear()
+        _pv_sheets[key] = (stamp, word_import.read_words(sheet, tab or None)[0])
+    return _pv_sheets[key][1]
+
+
+def _pv_state(sheet, tab, per, acks=(), msg=""):
+    """The table as the JSON that PV_JS draws, and its rows. Every answer is numbered before it reads the state, so the
+    browser can tell the newest one."""
+    with _pv_lock:
+        v = _pv_clock[0] = max(_pv_clock[0] + 1, time.time_ns() // 1000)
+    try:
+        words = _pv_words(sheet, tab)
+    except Exception as e:
+        words, msg = [], f"⚠️ {_msg(e)}"
+    rows, st = pvoice.rows(words, DATA_DIR), pvoice.load(DATA_DIR)
+    per = max(1, int(per or 1))
+    # the clips are played from their files (Gradio serves the data folder: launch_kwargs)
+    url = lambda f: "/gradio_api/file=" + urllib.parse.quote(f.replace(os.sep, "/"), safe="/:")  # noqa: E731
+    shown = [dict({k: x for k, x in r.items() if k != "files"}, en=w["en"], ar=w["ar"], post=i // per,
+                  urls=[url(f) for f in r["files"]]) for i, (w, r) in enumerate(zip(words, rows))]
+    s = st["settings"]
+    if not msg and not s["api_key"] and any(r["state"] == "none" for r in rows):
+        msg = "Add your ElevenLabs API key above (🔑) — or drop your own recordings on the table."
+    d = dict(v=v, acks=list(acks), rows=shown, voices=st["voices"], main=s["voice"], ar=s["ar_voice"], read=s["read"],
+             key=bool(s["api_key"]), msg=msg, making=pvoice.making(),
+             sheet=hashlib.md5(f"{sheet}|{tab}".encode("utf-8")).hexdigest())
+    return f'<div class="pv-d" data-v="{v}">{html.escape(json.dumps(d, ensure_ascii=False))}</div>', rows
+
+
+def _pv_add_files(op, words, rows):
+    """Your own recordings, dropped on the table: on one word, or many at once (told apart by their names)."""
+    from gradio.utils import get_upload_folder
+    full = lambda x: os.path.normcase(os.path.realpath(x))  # noqa: E731
+    home = full(get_upload_folder()) + os.sep  # only files the browser has just uploaded
+    paths = [str(x) for x in op.get("paths") or [] if full(str(x)).startswith(home) and os.path.isfile(str(x))]
+    names = [str(x) for x in op.get("names") or []]
+    if len(names) != len(paths):
+        names = [os.path.basename(x) for x in paths]
+    if not paths:
+        return "⚠️ The recordings did not arrive — try again."
+    if op.get("k"):
+        pvoice.add_own(op["k"], paths[0], DATA_DIR, names[0])
+        return ""
+    found, left = pvoice.match_files(names, words, [i for i, r in enumerate(rows)
+                                                     if r["own"] or r["state"] == "ok"])  # never over an approved voice
+    bad = []
+    for f, i, _ in found:
+        try:
+            pvoice.add_own(rows[i]["key"], paths[f], DATA_DIR, names[f])
+        except Exception:
+            bad.append(names[f])
+    how = {h: sum(x[2] == h for x in found) for h in ("name", "number", "order")}
+    words_ = {"name": "by the word in the file name", "number": "by the number in the file name",
+              "order": "in order — listen that each is on the right word"}
+    n = len(found) - len(bad)
+    msg = f"{n} recording{'s' if n != 1 else ''} added: " + ", ".join(f"{c} {words_[h]}" for h, c in how.items() if c) + "."
+    if left:
+        msg += f" Left over: {', '.join(names[f] for f in left[:3])} — drop it on its word."
+    if bad:
+        msg += f" ⚠️ Could not be read: {', '.join(bad[:3])}."
+    return msg
+
+
+def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
+    """🎬 Videos with my voice: the table (PV_JS) ↔ post_voices, and the approved words → post_video."""
+    src = p_inputs[:3] + [ui["per"]]  # sheet, tab, words per post, posts per video
+    table = [ui["data"], ui["go"], ui["note"]]
+
+    def show(sheet, tab, per, vper, acks=(), msg=""):
+        """The table + what 🎬 would make now: a video is ready when all its words are approved."""
+        js, rows = _pv_state(sheet, tab, per, acks, msg)
+        per = max(1, int(per or 1))
+        posts = [rows[i:i + per] for i in range(0, len(rows), per)]
+        vids = [all(r["state"] == "ok" for p, _ in g for r in p) for g in post_video.groups(posts, vper)] if rows else []
+        n, ready = len(vids), sum(vids)
+        label = ("🎬 Make the video" + ("s" if n != 1 else "") if not ready else f"🎬 Make {ready} of {n} videos"
+                 if ready < n else f"🎬 Make all {n} videos" if n > 1 else "🎬 Make the video")
+        note = ("" if not n or ready == n else "A video can be made when all its words are approved ✓ in the table"
+                + (f" — **{ready} of {n}** are ready." if ready else "."))
+        return js, gr.update(value=label, interactive=ready > 0), note
+
+    def read_ops(raw):
+        try:
+            ops = [o for o in json.loads(raw or "[]") if isinstance(o, dict)]
+        except ValueError:
+            return []
+        with _pv_lock:
+            ops = [o for o in ops if o.get("n") not in _pv_done]
+            _pv_done.update(dict.fromkeys(o.get("n") for o in ops))
+            for n in list(_pv_done)[:-1000]:
+                del _pv_done[n]
+        return ops
+
+    def quick(raw, *where):
+        """Everything that needs no new voice: answered at once."""
+        ops, msg = read_ops(raw), ""
+        if not ops:
+            return (gr.update(),) * 3
+        for o in ops:
+            kind, k = o.get("op"), o.get("k") or ""
+            try:
+                words = _pv_words(*where[:2])
+                rows = pvoice.rows(words, DATA_DIR)
+                if kind in ("ok", "open"):
+                    pvoice.approve(words, [k], DATA_DIR, kind == "ok")
+                elif kind == "okall":
+                    pvoice.approve(words, [r["key"] for r in rows if not r["busy"]], DATA_DIR)
+                elif kind == "take":
+                    pvoice.step_take(dict(zip(pvoice.keys(words), words))[k], k, int(o.get("by") or 1), DATA_DIR)
+                elif kind == "set":
+                    pvoice.save_settings(DATA_DIR, **{"voice" if o.get("key") == "main" else "ar_voice": o.get("voice")})
+                elif kind == "halt":
+                    pvoice.stop()
+                elif kind == "files":
+                    msg = _pv_add_files(o, words, rows)
+            except Exception as e:
+                msg = f"⚠️ {_msg(e)}"
+        return show(*where, [o.get("n") for o in ops], msg)
+
+    def slow(raw, *where):
+        """ElevenLabs reads: one word (another voice, a new take, other words to say) or all that are missing."""
+        ops, msg, acks = read_ops(raw), "", []
+        for o in ops:
+            kind, k = o.get("op"), o.get("k") or ""
+            try:
+                words = _pv_words(*where[:2])
+                if kind == "all":
+                    for _ in pvoice.make_all(words, DATA_DIR):
+                        yield show(*where, [o.get("n")])
+                else:
+                    w = dict(zip(pvoice.keys(words), words))[k]
+                    if kind == "voice":
+                        pvoice.set_voice(k, str(o.get("voice") or "").strip(), DATA_DIR)
+                    elif kind == "say":
+                        pvoice.set_say(k, o.get("text"), DATA_DIR)
+                    pvoice.make(w, k, DATA_DIR, new=kind == "new")
+            except Exception as e:  # one word: its own row says what went wrong
+                msg = f"⚠️ {_msg(e)}" if kind == "all" or isinstance(e, KeyError) else ""
+            acks.append(o.get("n"))
+        yield show(*where, acks, msg) if ops else (gr.update(),) * 3
+
+    def settings(model, speed, stab, sim, read, *where):
+        pvoice.save_settings(DATA_DIR, model=model, speed=float(speed), stability=float(stab), similarity=float(sim),
+                             read=[p for _, p in pvoice.PARTS if p in (read or [])] or ["en"])
+        return show(*where)
+
+    def voices(key, model, *where):
+        key = (key or "").strip()
+        if not key:
+            raise gr.Error("Paste your ElevenLabs API key first.")
+        try:
+            n = pvoice.load_voices(DATA_DIR, key)
+        except Exception as e:
+            raise gr.Error(_msg(e))
+        gr.Info(f"{n} voices found in your account.", duration=4)
+        ms = pvoice.load(DATA_DIR)["models"] or el.model_choices(DATA_DIR, model)
+        return (gr.update(open=False), gr.update(choices=ms, value=model), *show(*where))
+
+    def opened(*where):
+        """The tab is opened: the voices of the account come by themselves the first time."""
+        st = pvoice.load(DATA_DIR)
+        if st["settings"]["api_key"] and len(st["voices"]) < 2:
+            try:
+                pvoice.load_voices(DATA_DIR, st["settings"]["api_key"])
+            except Exception:  # 🔄 says what is wrong
+                pass
+        return show(*where)
+
+    hidden = dict(trigger_mode="multiple", show_progress="hidden")
+    ui["ops"].change(quick, [ui["ops"]] + src, table, queue=False, **hidden)
+    ui["slow"].change(slow, [ui["slow"]] + src, table, concurrency_limit=6, **hidden)
+    gr.on(triggers=[c.change for c in src], fn=show, inputs=src, outputs=table, trigger_mode="always_last",
+          show_progress="hidden")
+    p_inputs[0].clear(lambda: show(None, None, 1, 1), None, table, show_progress="hidden")  # the sheet was taken away
+    voice_set = [ui["model"], ui["speed"], ui["stab"], ui["sim"], ui["read"]]
+    gr.on(triggers=[c.change for c in voice_set], fn=settings, inputs=voice_set + src, outputs=table,
+          trigger_mode="always_last", show_progress="hidden")
+    gr.on(triggers=[ui["load_v"].click, ui["key"].submit], fn=voices, inputs=[ui["key"], ui["model"]] + src,
+          outputs=[ui["acc"], ui["model"]] + table)
+    ui["key"].blur(lambda key, *where: (pvoice.save_settings(DATA_DIR, api_key=(key or "").strip()), show(*where))[1],
+                   [ui["key"]] + src, table, show_progress="hidden")  # pasted: ready at once, 🔄 or not
+    ui["tab"].select(opened, src, table, show_progress="hidden")
+
+    # ---------------------------------------------------------------- the videos
+    opts = [ui["size"], ui["motion"], ui["pause"], ui["music"], ui["m_file"], ui["m_gain"], ui["v_gain"], ui["sounds"]]
+    out = [pv["post_vid"], pv["post_info"], ui["files"], ui["zip"], ui["prev"], ui["go"]]
+
+    def start(request: gr.Request):
+        if not _claim(request):
+            raise gr.Error("Already working on a video — please wait for it to finish.", duration=4)
+        return (gr.update(selected="vid"), "⏳ Making the video…", gr.update(interactive=False),
+                gr.update(interactive=False))
+
+    def make(first, request, vals, progress):
+        _bind(request)
+        on = (gr.update(interactive=True),) * 2
+        done, out_dir = {}, OUT_DIR
+        try:
+            sheet, tab, per, title, sub, style, pal, handle, font, lay, fen, far, hl, vper, *o = vals
+            pgs, _ = post_pages(sheet, tab, per, title, sub)
+            words = _pv_words(sheet, tab)
+            rows, clips = pvoice.rows(words, DATA_DIR), pvoice.voices_of(words, DATA_DIR)
+            posts, i = [], 0
+            for pg in pgs:
+                n = len(pg["words"])
+                posts.append((pg, clips[i:i + n], all(r["state"] == "ok" for r in rows[i:i + n])))
+                i += n
+            vids = list(enumerate(post_video.groups(posts, vper), 1))
+            vids = vids[:1] if first else [(k, g) for k, g in vids if all(p[2] for p, _ in g)]
+            if not vids:
+                raise ValueError("Approve the voices first: a video is made when all its words are approved.")
+            look = dict(style=style, palette=pal, handle=handle, fonts=font, layout=lay, en_font=fen, ar_font=far, hl=hl)
+            opt = dict(zip(("size", "motion", "pause", "music", "music_file", "music_gain", "voice_gain", "sounds"), o))
+            if not first:
+                out_dir = os.path.join(OUT_DIR, f"post_videos_{_stamp()}")
+                os.makedirs(out_dir, exist_ok=True)
+            part = dict.fromkeys((k for k, _ in vids), 0.0)
+
+            def work(k, g):
+                _bind(request)  # ⏹ Stop reaches this thread too
+                check_stop()
+                name = "_post_preview" if first else post_video.video_name(k, [w for p, _ in g for w in p[0]["words"]])
+                path = os.path.join(out_dir, name + ".mp4")
+                plan = [(p[0], [{x: post_video.load_clip(f) for x, f in v.items()} for v in p[1]], n, len(pgs))
+                        for p, n in g]
+                post_video.make_video(plan, path, look, cover=not first, progress=lambda x: part.update({k: x}), **opt)
+                part[k] = 1.0
+                return path
+
+            total = len(vids)
+            with ThreadPoolExecutor(min(total, 3, max(1, (os.cpu_count() or 2) // 2))) as pool:
+                todo = {pool.submit(work, k, g): k for k, g in vids}
+                try:
+                    while todo:
+                        ready, _ = wait(todo, timeout=0.3, return_when=FIRST_COMPLETED)
+                        progress(sum(part.values()) / total, desc="Making the video…" if total == 1 else
+                                 f"{len(done)} of {total} videos ready…")
+                        check_stop()
+                        for f in ready:
+                            done[todo.pop(f)] = f.result()
+                        if ready and todo:
+                            paths = [done[k] for k in sorted(done)]
+                            yield (paths[-1], f"✅ {len(done)} of {total} ready…", gr.update(value=paths, visible=True),
+                                   gr.update(), gr.update(), gr.update())
+                except BaseException:  # ⏹ Stop or an error: the other videos end at their next frame
+                    with _jobs_lock:
+                        _stop_asked.add(_job_key(request))
+                    for f in todo:
+                        f.cancel()
+                    raise
+            paths = [done[k] for k in sorted(done)]
+            if first:
+                yield paths[0], "▶️ The first video, as it will be made (not saved).", gr.update(), gr.update(), *on
+                return
+            yield (paths[0], f"✅ {total} video{'s' if total != 1 else ''} saved in `{_where(out_dir)}`",
+                   gr.update(value=paths, visible=True), _zip_update(paths, out_dir), *on)
+        except Exception as e:
+            stopped = isinstance(e, RenderStopped)
+            if not stopped:
+                gr.Warning(_msg(e))
+            paths = [done[k] for k in sorted(done)]
+            yield (gr.update(), ("⏹ Stopped" if stopped else f"⚠️ {_msg(e)}")
+                   + (f" — {len(paths)} finished, in `{_where(out_dir)}`" if paths and not first else ""),
+                   gr.update(value=paths, visible=True) if paths and not first else gr.update(),
+                   _zip_update(paths, out_dir) if paths and not first else gr.update(), *on)
+        finally:
+            _release(request)
+
+    def make_first(request: gr.Request, *vals, progress=gr.Progress()):
+        yield from make(True, request, vals, progress)
+
+    def make_videos(request: gr.Request, *vals, progress=gr.Progress()):
+        yield from make(False, request, vals, progress)
+
+    for btn, fn in ((ui["prev"], make_first), (ui["go"], make_videos)):
+        dep = btn.click(start, None, [pv["post_tabs"], pv["post_info"], ui["prev"], ui["go"]], queue=False)
+        dep.success(fn, p_inputs + p_look + [ui["per"]] + opts, out, **_progress_on(dep, pv["post_vid"]))
+    ui["halt"].click(stop_job, None, pv["post_info"], queue=False)
 
 
 # ------------------------------------------------------------------ English Words: 🎬 Words video
@@ -4302,7 +5051,7 @@ def know_country_tab():
 def build_ui():
     kw = {"css": CSS} if "css" in inspect.signature(gr.Blocks.__init__).parameters else {}
     if "head" in inspect.signature(gr.Blocks.__init__).parameters:
-        kw["head"] = NW_PICK_JS + QI_FONT_JS
+        kw["head"] = NW_PICK_JS + QI_FONT_JS + PV_JS
     with gr.Blocks(title="Video Studio", **kw) as demo:
         gr.Markdown("## 🎬 Video Studio <small>— the preview on the right updates live as you edit · "
                     f"💾 your projects and videos are saved in <code>{DATA_DIR}</code></small>",
@@ -4854,7 +5603,7 @@ def launch_kwargs():
     so the browser must be allowed to show the videos and pictures in it."""
     kw = {"css": CSS} if "css" in inspect.signature(gr.Blocks.launch).parameters else {}
     if "head" in inspect.signature(gr.Blocks.launch).parameters:
-        kw["head"] = NW_PICK_JS + QI_FONT_JS
+        kw["head"] = NW_PICK_JS + QI_FONT_JS + PV_JS
     kw["allowed_paths"] = [DATA_DIR]
     return kw
 
