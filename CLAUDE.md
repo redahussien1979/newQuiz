@@ -55,16 +55,30 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   centred and sized by the chosen font's tall letters (`_tall`), line pitch widened until no dots touch (`_clear`),
   text drawn 4x (`_fine`: no hairlines between joined letters), footer measured first (`foot`, `clear`); the 10 older
   designs must stay pixel-identical. `font` = the design's own font while the Font box says so (`QI_OWN`, `own_font`).
+  `engine/quiz_full.py` = 8 designs where the text fills the picture (`blocks` / `frontpage` / `highlight` / `chalk` /
+  `stone` / `manuscript` / `wash` / `letterpress`; the user chose them, not Midnight): a LOOKS entry with `page` →
+  `quiz_full.draw` instead of `_draw_question`. `layout` = question as a block flush to both margins: `_break` (DP line
+  breaks for full lines) + `_set_line` (slightly bigger letters, kashidas `_stretch`, then wider spaces cut at
+  `_spaces`), line pitch from the real ink (`_apart`: Arabic dots never near the next line), the number inline before
+  line 1, answers in 1 or 2 columns filling the rest; sizes searched for the best score, then again with the measured
+  height; `long=True` = far too long texts (smaller type, answers on up to 4 lines). A design = `margin` (sides, top,
+  bottom), `gap`, `cells` / `gx` (between answers), `pad`, hooks `page` / `paint` / `cell` / `letter` / `badge`;
+  `poster` = every line its own size (Letterpress). Check a change with all Arabic fonts: lines flush, nothing touching.
   Several designs (`QI_DESIGNS` CheckboxGroup): `make_images(looks=)` = they take turns, so the pictures are shared
   equally; the preview shows the design picture # gets. Font box: ↑ / ↓ (`QI_FONT_JS` → the ▲ ▼ buttons → `_qi_step`)
   = next font at once, skipping fonts with no Arabic for an Arabic question. Check a change on: 2 / 3 / 4 options, very
   long texts, all 3 sizes, header on / off, number 100+, every Arabic font.
-  🔍 Zoom text (optional, `zoom_text` / `draw_question(zoom=)`): a tiny Cairo text (5-14 px, 7 = usual) laid on the
+  🔍 Zoom text (optional, `zoom_text` / `draw_question(zoom=)`): a tiny text (5-14 px, 7 = usual) in the picture's font (Font
+  box, or the design's own; letters as tall as Cairo's in every font) laid on the
   finished picture, read only by zooming in — nothing else may change (the user's rule). Any direction (`QI_TURNS`), any
   place: a click on the preview (`img.select` → `z_at`, share of width / height), then the calmest spot within 80 px;
   tone from what is behind it. `_qi_zoom` also returns it enlarged for the view under the box.
   `z_expl` tick box = each picture's own explanation (`zoom_for`: item `expl` = the sheet's Explanation column or a
   typed `>` line; none = the typed text). A long text is tried as one line or 2-4 shorter ones; the calmest wins.
+  📐 2048 px JPG for Facebook (`sharp` tick box, off by default = the 1080 PNGs unchanged): `draw_question(sharp=True)` =
+  the finished picture enlarged (`enlarge`, longest side `SHARP`) and the zoom text drawn again at that size on the same
+  place; `make_images` then writes q01.jpg (quality 95). Why: Facebook keeps at most 2048 px on the longest side (4K is
+  shrunk to it) and turns every upload into a JPG; a 7 px zoom text at 1080 blurs there, at 2048 it stays clear.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`

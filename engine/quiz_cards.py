@@ -290,21 +290,40 @@ def _tall(rtl):
     return _metrics[key]
 
 
+def own_font_file(look):
+    """The design's own font (LOOKS key `font`), or None: it is drawn in the app's font."""
+    fam = LOOKS.get(look, {}).get("font")
+    return core._family_file(fam) if fam else None
+
+
 def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress"),
-                  cta=None, own_font=True, zoom=None):
+                  cta=None, own_font=True, zoom=None, sharp=False):
     """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`);
-    zoom = zoom_text's settings (dict): a tiny text laid on the finished picture, which stays as it is."""
-    fam, old = LOOKS.get(look, {}).get("font"), core._state["font"]
-    if own_font and fam:
-        core._state["font"] = core._family_file(fam) or old
+    zoom = zoom_text's settings (dict): a tiny text laid on the finished picture, which stays as it is; sharp = the
+    same picture with its longest side at SHARP px."""
+    old = core._state["font"]
+    if own_font:
+        core._state["font"] = own_font_file(look) or old
     try:
         im = _draw_question(q, i, n, lang, handle, look, size, header, cta)
         zoom = zoom_for(q, zoom)
-        return zoom_text(im, **zoom) if zoom else im
+        if zoom:
+            return zoom_text(im, sharp=sharp, **zoom)
+        return enlarge(im) if sharp else im
     finally:
         core._state["font"] = old
         if len(core._tcache) > 200:  # hundreds of questions: the remembered text pictures would fill the memory
             core._tcache.clear()
+
+
+SHARP = 2048  # px, the longest side Facebook keeps: a bigger picture is shrunk to it, a smaller one is not enlarged
+
+
+def enlarge(im):
+    """The finished picture with its longest side at SHARP px, its edges crisp."""
+    k = SHARP / max(im.size)
+    big = im.convert("RGB").resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+    return big.filter(ImageFilter.UnsharpMask(1, 60, 10))  # edges only: paper grain stays as it is
 
 
 ZOOM_AT = (0.046, 0.29)  # the text's middle (share of the width / height): the empty margin beside the question
@@ -320,36 +339,45 @@ def zoom_for(q, zoom):
     return zoom if zoom["text"] else None
 
 
-def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2]):
+def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2], font=None, sharp=False):
     """A text too small to notice, read by zooming in. at = its middle, angle = its direction (90 = reads upwards).
-    Always in Cairo (clear at this size), in a tone of what is behind it. It moves up to 80 px from `at` to the
-    calmest spot, so it never lands on letters, a frame or a pattern. Nothing else in the picture changes."""
+    In the picture's font (font = its file, None = the chosen one), letters as tall as Cairo's at this size, in a tone of
+    what is behind it. It moves up to 80 px from `at` to the calmest spot, so it never lands on letters, a frame or a
+    pattern. Nothing else in the picture changes. sharp = on the enlarged picture: the same text at the same place,
+    drawn with all the pixels it has there, so it stays readable after Facebook's compression."""
     a = np.radians(angle)
     room = min(im.width * 0.92 / max(abs(np.cos(a)), 1e-6), im.height * 0.88 / max(abs(np.sin(a)), 1e-6))
     masks, seen, old = [], set(), core._state["font"]
-    core._state["font"] = core.DEFAULT_FONT
     try:
+        rtl, font = core.is_rtl(str(text)), font or old
+        core._state["font"] = core.DEFAULT_FONT
+        size *= _tall(rtl)
+        core._state["font"] = font
+        core._state["font"] = core._font_for("ا" if rtl else "H")  # Cairo for Arabic in a font without it
+        size /= _tall(rtl)
+        core._state["font"] = font
+        big8, big4 = round(size * 8), round(size * 4)
         for share in (1, 0.62, 0.42, 0.28):  # a long text: one long line, or more and shorter ones
             lines = []
             for part in str(text or "").splitlines():  # measured big: tiny sizes round the widths
                 part = core._spell_symbols(part)
-                n = len(wrap(part, size * 8, "Bold", room * share * 8))
+                n = len(wrap(part, big8, "Bold", room * share * 8))
                 if n:  # an empty line is left out; several lines are made even
-                    lines += _balanced(part, size * 8, "Bold", room * share * 8, n) if n > 1 else [part]
+                    lines += _balanced(part, big8, "Bold", room * share * 8, n) if n > 1 else [part]
             if lines and tuple(lines) not in seen:
                 seen.add(tuple(lines))
-                rows = [_line(l, size * 4, (0, 0, 0), "Bold") for l in lines]  # drawn 4x, turned, then scaled down
-                pitch = int(size * 4 * 1.7)
+                rows = [_line(l, big4, (0, 0, 0), "Bold") for l in lines]  # drawn 4x, turned, then scaled down
+                pitch = int(big4 * 1.7)
                 big = Image.new("L", (max(r.width for r, _ in rows) + 16, pitch * (len(rows) + 1)), 0)
                 for j, (r, base) in enumerate(rows):
                     big.paste(r.getchannel("A"), ((big.width - r.width) // 2, pitch * (j + 1) - base), r.getchannel("A"))
                 big = big.crop(big.getbbox()).rotate(angle, Image.BICUBIC, expand=True)
-                big = big.resize((max(1, round(big.width / 4)), max(1, round(big.height / 4))), Image.LANCZOS)
-                masks.append((len(lines), np.asarray(big, np.float32) / 255))
+                small = big.resize((max(1, round(big.width / 4)), max(1, round(big.height / 4))), Image.LANCZOS)
+                masks.append((len(lines), np.asarray(small, np.float32) / 255, big))
     finally:
         core._state["font"] = old
     if not masks:
-        return im
+        return enlarge(im) if sharp else im
 
     px = np.asarray(im.convert("RGB"), np.float32)
     lum = px @ np.array((0.299, 0.587, 0.114), np.float32)
@@ -357,7 +385,7 @@ def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2]):
     H_, W_ = lum.shape
     m = 5  # px kept free around the text and at the page's edge
     best = None
-    for n_lines, mk in masks:
+    for n_lines, mk, big in masks:
         h, w = mk.shape
         x0, y0 = at[0] * W_ - w / 2, at[1] * H_ - h / 2
         x0, y0 = min(max(x0, m), max(m, W_ - w - m)), min(max(y0, m), max(m, H_ - h - m))
@@ -372,19 +400,27 @@ def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2]):
                 busy = max(0.0, sq - mean ** 2) ** 0.5
                 cost = max(busy, 5) + 0.05 * (dx * dx + dy * dy) ** 0.5 + 0.5 * n_lines  # paper grain counts as calm
                 if best is None or cost < best[0]:
-                    best = (cost, x, y, mk)
+                    best = (cost, x, y, mk, big)
     if best is None:  # longer than the page: from its corner
-        best = (0, int(x0), int(y0), mk)
-    _, x, y, mask = best
+        best = (0, int(x0), int(y0), mk, big)
+    _, x, y, mask, big = best
+    full = mask.shape
     mask = mask[:H_ - y, :W_ - x]
     box = (x, y, x + mask.shape[1], y + mask.shape[0])
     near = np.asarray(im.convert("L").filter(ImageFilter.GaussianBlur(14)).crop(box), np.float32)
     if near.max() - near.min() < 60:  # one tone, unless the text runs from a dark part into a light one
         near[:] = near.mean()
-    ink = np.where(near > 105, 0, 255).astype(np.float32)[..., None]
-    part = px[y:box[3], x:box[2]]
-    part += (ink - part) * (mask * 0.42)[..., None]
-    out = im.convert("RGB")
+    ink = np.where(near > 105, 0, 255).astype(np.float32)
+    part, out = px[y:box[3], x:box[2]], im.convert("RGB")
+    if sharp:
+        out = enlarge(im)
+        k = out.height / H_
+        mask = np.asarray(big.resize((round(full[1] * k), round(full[0] * k)), Image.LANCZOS), np.float32) / 255
+        x, y = round(x * k), round(y * k)
+        mask = mask[:out.height - y, :out.width - x]
+        part = np.asarray(out.crop((x, y, x + mask.shape[1], y + mask.shape[0])), np.float32)
+        ink = np.asarray(Image.fromarray(ink).resize(mask.shape[::-1], Image.NEAREST))
+    part = part + (ink[..., None] - part) * (mask * 0.42)[..., None]
     out.paste(Image.fromarray(np.clip(part, 0, 255).astype(np.uint8)), (x, y))
     return out
 
@@ -405,6 +441,8 @@ def _draw_question(q, i, n, lang, handle, look, size, header, cta):
     lk = LOOKS.get(look, LOOKS["light"])
     light = look != "dark" and not lk.get("dark")
     rtl = lang == "ar"
+    if "page" in lk:  # the designs of quiz_full: the text fills the picture
+        return quiz_full.draw(q, i, n, S(lang), lk, H, rtl, header, cta, handle)
     lk = dict(lk, rtl=rtl)
     X0, X1 = lk.get("x0", 60), W - lk.get("x0", 60)  # cards
     own = "pads" in lk  # the designs of quiz_looks: own spacing, text measured in the chosen font
@@ -1060,6 +1098,8 @@ LOOKS.update({
 
 from . import quiz_looks  # noqa: E402  more designs (built with the helpers above)
 LOOKS.update(quiz_looks.LOOKS)
+from . import quiz_full  # noqa: E402  designs whose text fills the picture
+LOOKS.update(quiz_full.LOOKS)
 
 
 # ---------------------------------------------------------------- questions in, pictures out
@@ -1099,16 +1139,18 @@ def parse_text(text):
 
 
 def make_images(items, out_dir, progress=None, looks=("light",), **opts):
-    """One PNG per question (q01.png …, numbered across all the questions), drawn by draw_question(**opts); the designs
-    in `looks` take turns, so each gets the same number of pictures. Returns the file paths in order."""
+    """One PNG per question (q01.png …, numbered across all the questions; sharp=True: JPG, what Facebook makes of every
+    picture), drawn by draw_question(**opts); the designs in `looks` take turns, so each gets the same number of
+    pictures. Returns the file paths in order."""
     os.makedirs(out_dir, exist_ok=True)
     n = len(items)
     digits = max(2, len(str(n)))
     paths = []
+    ext, how = ("jpg", dict(quality=95, subsampling=0)) if opts.get("sharp") else ("png", {})
     for i, q in enumerate(items):
         core.check_stop()
-        path = os.path.join(out_dir, f"q{i + 1:0{digits}d}.png")
-        draw_question(q, i, n, look=looks[i % len(looks)], **opts).save(path)
+        path = os.path.join(out_dir, f"q{i + 1:0{digits}d}.{ext}")
+        draw_question(q, i, n, look=looks[i % len(looks)], **opts).save(path, **how)
         paths.append(path)
         if progress:
             progress((i + 1) / n)

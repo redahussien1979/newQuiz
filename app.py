@@ -1351,7 +1351,11 @@ QI_DESIGNS = [("Premium Light", "light"), ("Premium Dark", "dark"), ("Islamic", 
               ("Mesh Gradient", "mesh"), ("Quiz App", "app"), ("Luxury Sand", "luxury"),
               ("Watercolour", "watercolour"), ("Paper Cut", "papercut"), ("Zellige Tiles", "zellige"),
               ("Desert Night", "desert"), ("Explorer Map", "explorer"), ("Golden Ticket", "ticket"),
-              ("Sticky Notes", "notes")]
+              ("Sticky Notes", "notes"),
+              # the text fills the picture, margin to margin
+              ("Colour Blocks", "blocks"), ("Front Page", "frontpage"), ("Highlighter", "highlight"),
+              ("Chalkboard", "chalk"), ("Stone", "stone"), ("Manuscript", "manuscript"), ("Colour Wash", "wash"),
+              ("Letterpress", "letterpress")]
 QI_TURNS = [("Vertical, turned left ⟲", 90), ("Vertical, turned right ⟳", 270), ("Horizontal", 0),
             ("Slanted up ↗", 45), ("Slanted down ↘", 315), ("Upside down", 180)]  # the zoom text's direction
 QI_LANGS = [("Automatic (by the question)", "auto"), ("Arabic", "ar"), ("English", "en")]
@@ -1421,6 +1425,9 @@ def quiz_images_tab():
                             size = gr.Dropdown(quiz_cards.SIZE_CHOICES, value="facebook", label="Size")
                             lang = gr.Dropdown(QI_LANGS, value="auto", label="Language",
                                                info="Right-to-left, letters أ ب ج د and wording")
+                        sharp = gr.Checkbox(value=False, label=f"📐 {quiz_cards.SHARP} px JPG for Facebook",
+                                            info="The same picture, bigger: the largest Facebook keeps. The zoom "
+                                                 "text stays clear after its compression.")
                         design = gr.CheckboxGroup(QI_DESIGNS, value=["light"], label="Designs",
                                                   info="Tick one, or several: the pictures are shared equally between "
                                                        "them, taking turns (picture 1 = the first ticked, 2 = the next …).")
@@ -1444,8 +1451,8 @@ def quiz_images_tab():
                         with gr.Row():
                             z_text = gr.Textbox(value="", lines=2, max_lines=4, label="🔍 Zoom text (optional)", scale=3,
                                                 placeholder="empty = none",
-                                                info="Tiny text seen only by zooming in; the design stays as it is. "
-                                                     "Click the preview where you want it.")
+                                                info="Tiny text seen only by zooming in, in the picture's font; the "
+                                                     "design stays as it is. Click the preview where you want it.")
                             z_turn = gr.Dropdown(QI_TURNS, value=90, label="Its direction", scale=2, min_width=150)
                             z_size = gr.Slider(quiz_cards.ZOOM_SIZES[0], quiz_cards.ZOOM_SIZES[1],
                                                value=quiz_cards.ZOOM_SIZES[2], step=1, label="Its size (px)", scale=2,
@@ -1471,8 +1478,8 @@ def quiz_images_tab():
             img = gr.Image(value=pic0, type="pil", format="png", height=POST_H, show_label=False, interactive=False)
             pick = gr.Slider(1, 5, value=1, step=1, label="Question #")
             pinfo = gr.Markdown(elem_classes="info-line")
-    return dict(z_text=z_text, z_expl=z_expl, z_turn=z_turn, z_size=z_size, z_at=gr.State(quiz_cards.ZOOM_AT), peek=peek,
-                sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
+    return dict(sharp=sharp, z_text=z_text, z_expl=z_expl, z_turn=z_turn, z_size=z_size, z_at=gr.State(quiz_cards.ZOOM_AT),
+                peek=peek, sheet=sheet, tab=tab, start=start, count=count, text=text, size=size, design=design, lang=lang,
                 header=header, font=font, f_up=f_up, f_down=f_down, handle=handle, cta=cta, source=source, go=go,
                 info=info, gal=gal, zip=zp, img=img, pick=pick, pinfo=pinfo, rtl=gr.State(True))
 
@@ -1493,57 +1500,64 @@ def _qi_items(sheet, tab, start, count, text):
     return items, note
 
 
-def _qi_zoom(pic, zoom):
-    """(picture with the zoom text, the text enlarged and turned to be read)."""
+def _qi_zoom(pic, zoom, sharp=False):
+    """(picture with the zoom text, the text enlarged and turned to be read: as it is in the saved picture)."""
     out = quiz_cards.zoom_text(pic, **zoom)
     box = ImageChops.difference(pic, out).getbbox()
     if not box:
         return out, None
-    cut = out.crop((max(0, box[0] - 8), max(0, box[1] - 8), min(out.width, box[2] + 8), min(out.height, box[3] + 8)))
+    big = quiz_cards.zoom_text(pic, sharp=True, **zoom) if sharp else out
+    k = big.height / out.height
+    cut = big.crop([round(v * k) for v in (max(0, box[0] - 8), max(0, box[1] - 8), min(out.width, box[2] + 8),
+                                           min(out.height, box[3] + 8))])
     if zoom["angle"] % 90 == 0:
         cut = cut.rotate(-zoom["angle"], expand=True)
-    return out, cut.resize((cut.width * 4, cut.height * 4), Image.BICUBIC)
+    return out, cut.resize((round(cut.width * 4 / k), round(cut.height * 4 / k)), Image.BICUBIC)
 
 
-def _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at, z_expl):
+def _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at, z_expl, sharp):
     looks = [v for _, v in QI_DESIGNS if v in (design or [])]  # in the menu's order
     if not looks:
         raise ValueError("Tick at least one design in 🎨 Design.")
     return looks, dict(lang=lang, handle=str(handle or "").strip(), size=size, header=header or [],
-                       cta=None if cta == "" else cta, own_font=font in ("", None, QI_OWN),
+                       cta=None if cta == "" else cta, own_font=font in ("", None, QI_OWN), sharp=bool(sharp),
                        zoom=dict(text=z_text, angle=z_turn, size=z_size, at=z_at, expl=z_expl))
 
 
 def wire_quiz_images(ui):
     src = [ui["sheet"], ui["tab"], ui["start"], ui["count"], ui["text"]]
     look = [ui["size"], ui["design"], ui["lang"], ui["header"], ui["handle"], ui["cta"], ui["font"], ui["z_text"],
-            ui["z_turn"], ui["z_size"], ui["z_at"], ui["z_expl"]]
+            ui["z_turn"], ui["z_size"], ui["z_at"], ui["z_expl"], ui["sharp"]]
     shown = [ui["img"], ui["pick"], ui["pinfo"], ui["source"], ui["rtl"], ui["peek"]]
 
     def preview(k, sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, z_text, z_turn, z_size,
-                z_at, z_expl):
+                z_at, z_expl, sharp):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
             n = len(items)
             k = max(1, min(int(k or 1), n))
             looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
-                                   z_expl)
+                                   z_expl, sharp)
             zoom, peek = quiz_cards.zoom_for(items[k - 1], opts.pop("zoom")), None
+            sharp = opts.pop("sharp")  # the preview itself stays small and quick
             set_font("" if opts["own_font"] else font)
             look = looks[(k - 1) % len(looks)]
             pic = quiz_cards.draw_question(items[k - 1], k - 1, n, look=look, **opts)
             if zoom:
-                pic, peek = _qi_zoom(pic, zoom)
+                own = quiz_cards.own_font_file(look) if opts["own_font"] else None
+                pic, peek = _qi_zoom(pic, dict(zoom, font=own), sharp)
         except Exception as e:
             return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update(), gr.update(), gr.update()
         w, h = quiz_cards.SIZES[size]
+        k2 = quiz_cards.SHARP / max(w, h)
+        dims = f"{round(w * k2)}×{round(h * k2)} JPG" if sharp else f"{w}×{h}"
         names = {v: name for name, v in QI_DESIGNS}
         face = f" · {os.path.splitext(os.path.basename(str(font)))[0]}" if not opts["own_font"] else ""
         if len(looks) > 1:
             note += "  \n🎨 " + " · ".join(f"{names[v]} **{len(range(j, n, len(looks)))}**" for j, v in enumerate(looks))
         if z_expl:
             note += f"  \n🔍 Zoom text: **{sum(1 for q in items if q.get('expl'))} of {n}** questions have an explanation"
-        return (pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {names[look]}{face} · {w}×{h}", note,
+        return (pic, gr.update(maximum=max(2, n)), f"Question {k} of {n} · {names[look]}{face} · {dims}", note,
                 quiz_cards.core.is_rtl(items[k - 1]["q"]), gr.update(value=peek, visible=peek is not None))
 
     def place(size, evt: gr.SelectData):
@@ -1552,17 +1566,17 @@ def wire_quiz_images(ui):
         return evt.index[0] / w, evt.index[1] / h
 
     def make(sheet, tab, start, count, text, size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
-             z_expl, progress=gr.Progress()):
+             z_expl, sharp, progress=gr.Progress()):
         try:
             items, note = _qi_items(sheet, tab, start, count, text)
             looks, opts = _qi_opts(size, design, lang, header, handle, cta, font, z_text, z_turn, z_size, z_at,
-                                   z_expl)
+                                   z_expl, sharp)
             set_font("" if opts["own_font"] else font)
             out_dir = os.path.join(OUT_DIR, f"quiz_images_{_stamp()}")
             paths = quiz_cards.make_images(items, out_dir, lambda x: progress(x, desc="Drawing the pictures…"),
                                            looks=looks, **opts)
             path = os.path.join(out_dir, os.path.basename(out_dir) + ".zip")
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:  # PNG is already compressed
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:  # already compressed
                 for p in paths:
                     z.write(p, os.path.basename(p))
         except Exception as e:

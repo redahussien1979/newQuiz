@@ -110,14 +110,14 @@ WC_INK = [(138, 26, 30), (14, 56, 122), (112, 60, 0), (10, 80, 48)]
 WC_PAGE, WC_NAVY = (252, 250, 245), (38, 62, 110)
 
 
-def _wash(w, h, col, seed, dry=True, dens=0.72, loose=1.0):
+def _wash(w, h, col, seed, dry=True, dens=0.72, loose=1.0, r=None):
     """A loaded brush stroke: wobbly edges, pigment pooled at the rim, blooms; dry = the brush runs dry on the left."""
     w, h = int(w), int(h)
     p = int(26 * loose ** 2)  # room for the wobble
     W_, H_ = w + 2 * p, h + 2 * p
     yy, xx = np.mgrid[0:H_, 0:W_].astype(np.float32)
     edge = (_noise(W_, H_, 90 * loose, seed) - 0.5) * 30 * loose ** 2 + (_noise(W_, H_, 14, seed + 1, 2) - 0.5) * 7
-    r = h * 0.34
+    r = r or h * 0.34  # corners
     qx, qy = np.abs(xx - W_ / 2) - (w / 2 - r), np.abs(yy - H_ / 2) - (h / 2 - r)
     sd = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r + edge
     m = np.clip(0.5 - sd / 1.6, 0, 1)
