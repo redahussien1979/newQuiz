@@ -258,17 +258,32 @@ def stop():
 
 
 def _speak(text, s, voice, before, after):
-    """One clip from ElevenLabs; "busy" (too many at once for the plan) waits a moment and tries again."""
+    """One clip from ElevenLabs (sound, times of its letters); "busy" (too many at once for the plan) waits a moment
+    and tries again."""
     wait = 0.8
     for n in range(8):
         try:
             return el.synthesize(text, s["api_key"], voice, s["model"], s["speed"], s["stability"], s["similarity"],
-                                 before, after)[0]
+                                 before, after)
         except RuntimeError as e:
             if "busy" not in str(e) or n == 7 or _stop.is_set():
                 raise
             time.sleep(wait)
             wait = min(6.0, wait * 1.6)
+
+
+def _save_times(mp3, text, letters):
+    """When each word of a clip is said (<clip>.json): the marker / the colour of the videos follow it word by word."""
+    try:
+        spans, pos = [], 0
+        for wd in text.split():
+            a = text.index(wd, pos)
+            spans.append((a, a + len(wd)))
+            pos = a + len(wd)
+        with open(os.path.splitext(mp3)[0] + ".json", "w", encoding="utf-8") as f:
+            json.dump(el.word_times(spans, text, letters), f)
+    except Exception:
+        pass  # without them the voice is followed evenly
 
 
 def make(w, key, data_dir, new=False):
@@ -306,10 +321,11 @@ def make(w, key, data_dir, new=False):
             # read as part of a lesson, not as a label on its own (context: not spoken, not charged)
             before, after = {"en": ("Here is the next one to learn.", texts.get("def")), "def": (texts.get("en"), None),
                              "ar": (None, None)}[p] if not use["model"].startswith("eleven_v3") else (None, None)
-            audio = _speak(text, use, (sig[1] or sig[0]) if p == "ar" else sig[0], before, after)
+            audio, letters = _speak(text, use, (sig[1] or sig[0]) if p == "ar" else sig[0], before, after)
             name = hashlib.sha1(f"{key}|{p}|{text}|{sig}|{time.time_ns()}".encode("utf-8")).hexdigest()[:16] + ".mp3"
             with open(os.path.join(where, name), "wb") as f:
                 f.write(audio)
+            _save_times(os.path.join(where, name), text, letters)
             parts[p] = [text, name]
 
         def put(r, _):
@@ -337,6 +353,7 @@ def _prune(r, where):
             try:
                 if name not in kept:
                     os.remove(os.path.join(where, name))
+                    os.remove(os.path.join(where, os.path.splitext(name)[0] + ".json"))
             except OSError:
                 pass
 

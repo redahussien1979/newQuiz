@@ -186,14 +186,24 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   back through `#pv-ops` (quick) / `#pv-make` (ElevenLabs) — both on `.change` (Gradio 6 does not send `.input` for a value
   set by script), each action has an id and is done once (Gradio 5 fires change twice: `_pv_done`); Gradio 6 only changes
   the text inside `#pv-data`, so new data is seen by `data-v`, not by a new element. Test with Gradio 5 and 6.
-  `engine/post_video.py` = the videos: `word_posts.post(hide={(word, part)}, memo=)` draws the same picture with parts left
-  out (`_hid` / `_unsaid`: they keep their room), so the last frame IS the picture in every design; a `_Change` animates
-  only what differs between two of them (wipe line by line, Arabic right to left / fade / rise for Chat). A new design
-  must honour `_hid` for its marks (+ text not made by `_entry` / `_ar_img`); marks drawn before the word: `_MARK_FIRST` /
-  `_HL_FIRST`. `_schedule` = the timing from the clips (silence trimmed, equal loudness: `load_clip`). Square / 4:5 /
-  9:16: `_pads` carries the picture's own edge on. Still frames are sent again as the same bytes, pictures are drawn in
-  the background while FFmpeg encodes, several videos at once (`make`). Colours written as BT.709 (exactly the picture's).
-  `post()` without `hide` must stay pixel-identical.
+  `engine/post_video.py` = the videos. Movement (`MOTIONS`): `engine/post_actions.py` = the page stands still and only the
+  text being read acts (`pulse` default = a whole number of beats from its first to its last sound / `grow` / `spot` =
+  the others fade / `marker` / `colour` follow the voice: `_Path`), `write` = the page is written in with the voice,
+  `still`. `cut` takes each text off the page exactly: `word_posts.post(ink={(word, part): colour or None})` draws the
+  page without its texts and twice with them in opposite flat colours (their difference = the true transparency), so a
+  text put back unchanged gives the picture to the pixel; a new design must draw its texts through `_ink` / `_unsaid`.
+  Word by word with ElevenLabs' times (`<clip>.json` beside the mp3: `post_voices._save_times`), else evenly through the
+  sounds; your own recording is split into word / meaning / Arabic by its pauses (`_told`, hint = "The voice reads").
+  `write`: `word_posts.post(hide={(word, part)}, memo=)` draws the same picture with parts left out (`_hid` / `_unsaid`:
+  they keep their room), so the last frame IS the picture in every design; a `_Change` animates only what differs
+  between two of them (wipe line by line, Arabic right to left / fade / rise for Chat). A new design must honour `_hid`
+  for its marks (+ text not made by `_entry` / `_ar_img`); marks drawn before the word: `_MARK_FIRST` / `_HL_FIRST`.
+  `_schedule` = the clock of a page from the clips themselves (silence trimmed, equal loudness: `load_clip`): the page is
+  fully there `BEFORE` s before its voice and stays its voice + `stay` (1.5) s; then `engine/page_moves.py` (`MOVES`:
+  slide / turn / cover / zoom / wipe / fade / mix / cut, `blend(kind, a, b, p)`) — the move never covers a voice.
+  Square / 4:5 / 9:16: `_pads` carries the picture's own edge on. Still frames are sent again as the same bytes, pictures
+  are drawn in the background while FFmpeg encodes, several videos at once (`make`). Colours written as BT.709 (exactly
+  the picture's). `post()` without `hide` / `ink` must stay pixel-identical.
 - English tabs (English Words incl. Words video, Texts, News): handle `@logolept AR EN` (`app.EN_HANDLE`, `style_tab(handle_default)`, their examples)
 - `engine/templates/words_video.py` — template `wordsvideo`, English Words sub-tab 🎬 Words video (after 🖼️ Image
   posts; `app.words_video_ui` / `wire_words_video`, own project bar, shares 🎨 Style & sound + 🔚 Ending; its preview

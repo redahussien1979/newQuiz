@@ -1,12 +1,20 @@
-"""🖼️ Image posts -> 🎬 videos: the very same pictures (word_posts.post), written in by the voice.
+"""🖼️ Image posts -> 🎬 videos: the very same pictures (word_posts.post), read by the voice.
 
-Every post starts as its empty page (title, numbers, rules). Each word then arrives while it is read: the word, its
-mark (highlighter, brush, glow …), the English meaning, the Arabic (right to left). `_Scene` asks word_posts
+Two kinds of movement (`MOTIONS`): the page is written in while it is read ("write"), or the page stands still and
+something happens to the text being read (`post_actions`: pulse, grow, spotlight …; "still" = nothing at all).
+
+"write": every post starts as its empty page (title, numbers, rules). Each word then arrives while it is read: the word,
+its mark (highlighter, brush, glow …), the English meaning, the Arabic (right to left). `_Scene` asks word_posts
 for the same picture with the parts that are still to come left out (`hide=`), so the last frame IS the picture, in
 every design; between two of them only the part that changed is animated.
 
-`make_video(posts, out, look, opts)`: posts = [(page, voices)], voices = one entry per word, see `_schedule`.
+`_schedule` is the clock of a page: the voice, what is read from when to when (to 1/100 s, from the sound itself) and
+the page's end = the end of its voice + `stay` seconds. Then `page_moves` takes over to the next page.
+
+`make_video(posts, out, look, opts)`: posts = [(page, voices, number, how many)], voices = one entry per word.
 Fast: a frame is only drawn while something moves, everything else is the same bytes again."""
+import json
+import math
 import os
 import re
 import subprocess
@@ -15,18 +23,21 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
+from . import page_moves
 from . import word_posts as wp
 from .audio import MOODS, SR, Mixer, load_audio
 from .core import _abort, check_stop, ffmpeg_exe
+from .post_actions import ACTIONS, Action, lines as _lines
 
 FPS = 30
 S = wp.S
 SIZES = [("Square 1080×1080", "square"), ("Portrait 1080×1350", "portrait"), ("Vertical 1080×1920", "vertical")]
 HEIGHTS = {"square": 1080, "portrait": 1350, "vertical": 1920}
-MOTIONS = [("Written in with the voice", "write"), ("Still picture + voice", "still")]
+MOTIONS = ACTIONS + [("Written in with the voice", "write"), ("Nothing: still picture + voice", "still")]
 MUSIC = ["None"] + [m for m in MOODS if m != "None"]
 MIN_LEN = 3.2  # s: Reels / Shorts refuse shorter videos
-FADE = 0.35    # s: from one post to the next in the same video
+BEFORE = 0.3   # s: a page is fully there before its voice starts
+GAP = 0.3      # s: between the word and its meaning
 
 _MARK_FIRST = {"brush", "tape", "soft"}             # the word is written on its mark …
 _HL_FIRST = {"glow", "pill"}                        # … (Torn paper / Clouds: these highlights); else the mark comes after
@@ -43,26 +54,11 @@ def _order(page, look):
             + (("glow", "ar") if style == "torn" else ("ar",))], first
 
 
-def _picture(page, look, n, of, hide=None, memo=None):
+def _picture(page, look, n, of, hide=None, memo=None, ink=None):
     return np.asarray(wp.post(page, look.get("style"), look.get("palette"), look.get("handle"), n, of,
                               look.get("fonts", 0), look.get("layout", "side"), look.get("en_font", ""),
-                              look.get("ar_font", ""), look.get("hl") or "glow", hide=hide, memo=memo))
-
-
-def _lines(rows):
-    """Text lines inside a changed area: [(y0, y1)] covering all its rows. Dots and vowel marks stay with their line."""
-    ys = np.flatnonzero(rows)
-    cuts = np.flatnonzero(np.diff(ys) > 4)
-    segs = [[int(ys[a]), int(ys[b]) + 1] for a, b in zip([0, *(cuts + 1)], [*cuts, len(ys) - 1])]
-    tall = max(b - a for a, b in segs)
-    big = [s for s in segs if s[1] - s[0] >= 0.45 * tall]
-    for a, b in segs:  # a small piece (dots, a comma) belongs to the nearest line
-        if b - a < 0.45 * tall:
-            near = min(big, key=lambda s: max(s[0] - b, a - s[1]))
-            near[0], near[1] = min(near[0], a), max(near[1], b)
-    big.sort()
-    mids = [0] + [(big[k][1] + big[k + 1][0]) // 2 for k in range(len(big) - 1)] + [len(rows)]
-    return [(mids[k], mids[k + 1]) for k in range(len(big))]
+                              look.get("ar_font", ""), look.get("hl") or "glow", hide=hide, memo=memo,
+                              ink=ink))
 
 
 class _Change:
@@ -123,28 +119,39 @@ class _Change:
 
 
 # ---------------------------------------------------------------- the voice
-def _voiced(x):
-    """[(start, end)] seconds of the spoken parts of a clip: silences of 0.3 s and more split it."""
+def _spoken(x):
+    """True where something is said, for every 1/100 s of a sound."""
     mono = np.abs(x).mean(axis=1)
     hop = SR // 100
     n = len(mono) // hop
-    if not n:
-        return [(0.0, len(mono) / SR)]
     lev = mono[:n * hop].reshape(n, hop).mean(axis=1)
-    on = np.flatnonzero(lev > max(1e-4, 0.03 * np.percentile(lev, 98)))
-    if not len(on):
-        return [(0.0, len(mono) / SR)]
-    cuts = np.flatnonzero(np.diff(on) > 30)
-    segs = [(on[a] / 100.0, (on[b] + 1) / 100.0) for a, b in zip([0, *(cuts + 1)], [*cuts, len(on) - 1])]
-    return [s for s in segs if s[1] - s[0] > 0.06] or [(segs[0][0], segs[-1][1])]
+    return lev > max(1e-4, 0.03 * np.percentile(lev, 98)) if n else np.zeros(0, bool)
 
 
-def load_clip(path):
+def _parts(on, pause):
+    """[(start, end)] seconds of the spoken parts: silences longer than `pause` split them."""
+    at = np.flatnonzero(on)
+    if not len(at):
+        return [(0.0, max(0.1, len(on) / 100))]
+    cuts = np.flatnonzero(np.diff(at) > pause * 100)
+    segs = [(at[a] / 100, (at[b] + 1) / 100) for a, b in zip([0, *(cuts + 1)], [*cuts, len(at) - 1])]
+    return [p for p in segs if p[1] - p[0] > 0.06] or [(segs[0][0], segs[-1][1])]
+
+
+def load_clip(path, read=()):
     """A voice clip ready for the mix: the silence around the speech cut off, every clip equally loud (clips of
-    different voices would jump otherwise). -> dict(x, dur, segs = the spoken parts from the clip's own start)."""
+    different voices would jump otherwise). -> dict(x, a / b = where the speech starts / ends in x, on = is something
+    said, per 1/100 s, parts = the spoken parts, times = ElevenLabs' times of its words or None, read = what "The voice
+    reads" says: a hint for your own recordings, see `_told`)."""
     x = load_audio(path).astype(np.float32)
-    segs = _voiced(x)
-    a, b = max(0.0, segs[0][0] - 0.04), min(len(x) / SR, segs[-1][1] + 0.16)
+    parts = _parts(_spoken(x), 0.3)
+    a, b = max(0.0, parts[0][0] - 0.04), min(len(x) / SR, parts[-1][1] + 0.16)
+    a = int(a * 100) / 100  # on the grid of `on`
+    try:
+        with open(os.path.splitext(path)[0] + ".json", encoding="utf-8") as f:
+            times = [(float(s) - a, float(e) - a) for s, e in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        times = None
     x = x[int(a * SR):int(b * SR)].copy()
     n = min(len(x) // 2, int(0.03 * SR))
     if n:
@@ -152,67 +159,101 @@ def load_clip(path):
         x[:n] *= ramp
         x[-n:] *= ramp[::-1]
     lev = np.abs(x).mean(axis=1)
-    loud = lev[lev > 0.1 * lev.max()] if lev.max() > 0 else lev
+    loud = lev[lev > 0.1 * lev.max()] if len(lev) and lev.max() > 0 else lev
     rms = float(np.sqrt((loud ** 2).mean())) if len(loud) else 0.0
-    peak = float(np.abs(x).max()) or 1.0
+    peak = float(np.abs(x).max()) if len(x) else 1.0
     x *= min(0.16 / rms, 0.95 / peak) if rms > 0 else 1.0
-    return dict(x=x, dur=segs[-1][1] - a, segs=[(s - a, e - a) for s, e in segs])
+    on = _spoken(x)
+    fine = _parts(on, 0.16)
+    return dict(x=x, a=fine[0][0], b=fine[-1][1], on=on, parts=fine, times=times, read=set(read or ()))
 
 
-def _reading(txt, per):
-    return min(2.5, 0.5 + per * len(str(txt or "")))
+def _told(w, clip):
+    """Which stretch of your own recording is the word, which its meaning, which its Arabic: {part: (start, end)}. The
+    recording may say only the word, or the word and its meaning …: its pauses are the possible borders, and the
+    division whose lengths suit the texts best is taken (when two suit about as well: the one that "The voice reads"
+    names)."""
+    parts, n = clip["parts"], len(clip["parts"])
+    want = {p: 0.25 + 0.065 * len(str(w.get(p) or "")) for p in ("en", "def", "ar") if w.get(p)}
+    best, cost = {"en": (parts[0][0], parts[-1][1])}, None
+    for names in (("en",), ("en", "def"), ("en", "ar"), ("en", "def", "ar")):
+        if any(p not in want for p in names) or len(names) > n:
+            continue
+        cuts = [()] if len(names) == 1 else [(i,) for i in range(1, n)] if len(names) == 2 else \
+            [(i, j) for i in range(1, n) for j in range(i + 1, n)]
+        for cut in cuts:
+            edge = (0, *cut, n)
+            got = {p: (parts[edge[k]][0], parts[edge[k + 1] - 1][1]) for k, p in enumerate(names)}
+            c = sum(abs(float(np.log((b - a) / want[p]))) for p, (a, b) in got.items()) + 0.35 * (len(want) - len(names))
+            c -= 0.3 * (set(names) == clip["read"] & set(want))
+            if cost is None or c < cost:
+                best, cost = got, c
+    return best
 
 
-def _glow(j, part, s):
-    """The tint behind the Arabic comes just before its first letters."""
-    return [((j, "glow"), s - 0.12, 0.4)] if part == "ar" else []
+def _read(key, at, a, b, clip=None, times=None):
+    """One text being read, in the video's time: s / e = its first / last sound; `share` = how much of it has been said
+    at the moments `grid` (it waits in the pauses); times = its words, when ElevenLabs gave them."""
+    grid = np.arange(int(round(a * 100)), int(round(b * 100)) + 1) / 100
+    on = np.ones(len(grid)) if clip is None else np.interp(grid, np.arange(len(clip["on"])) / 100, clip["on"])
+    share = np.concatenate([[0], np.cumsum(on[1:])])
+    return dict(key=key, s=at + a, e=at + b, grid=at + grid, share=share / max(share[-1], 1e-6),
+                times=[(at + s, at + e) for s, e in times] if times else None)
 
 
-def _schedule(page, voices, first, pause, t):
-    """When everything of one post happens, from time t. voices[j] = {"en": clip, "def": clip, "ar": clip} (any may be
-    missing: that part is shown, not read) or {"all": clip} = one recording of the word, whatever it says.
-    -> ([((word, part), start, length)], [(start, clip)], end)."""
-    moves, sound = [], []
+def _schedule(page, voices, first, gap, stay, t):
+    """The clock of one page whose voice starts at t. voices[j] = {"en": clip, "def": clip, "ar": clip} (any may be
+    missing: that text is shown, not read) or {"all": clip} = one recording of the word, whatever it says. A word
+    without any voice (▶️ Try before the voices are made) passes at a reading pace.
+    -> (moves of "write": [((word, part), start, length)], reads: [_read …], sound: [(start, clip)], end of the voice,
+    end of the page = the end of its voice + stay)."""
+    moves, reads, sound = [], [], []
     for j, w in enumerate(page["words"]):
-        v = voices[j] if j < len(voices) else {}
-        v = {k: c for k, c in (v or {}).items() if c}
-        parts = ["def"] * bool(w.get("def")) + ["ar"]
-        at = t + 0.05  # the voice starts as the word appears
-        own = v.get("all")
-        word = own or v.get("en")
-        segs = word["segs"] if word else [(0.0, 0.7)]
-        said = (segs[0] if own else (0.0, segs[-1][1])) if word else segs[0]  # the word itself
-        if word:
-            sound.append((at, word))
-        size = said[1] - said[0]
+        v = {k: c for k, c in ((voices[j] if j < len(voices) else None) or {}).items() if c}
+        said = {}
+        if v.get("all"):
+            clip = v["all"]
+            at = t - clip["a"]
+            sound.append((at, clip))
+            for part, (a, b) in _told(w, clip).items():
+                said[part] = _read((j, part), at, a, b, clip)
+            end = at + clip["b"]
+        elif v:
+            end = None
+            for part in ("en", "def", "ar"):
+                clip = v.get(part)
+                if clip:
+                    at = (t if end is None else end + GAP) - clip["a"]
+                    sound.append((at, clip))
+                    said[part] = _read((j, part), at, clip["a"], clip["b"], clip, clip["times"])
+                    end = at + clip["b"]
+        else:
+            end = t
+            for part in ("en", "def"):
+                if w.get(part):
+                    said[part] = _read((j, part), end + (GAP if said else 0), 0.0, 0.4 + 0.055 * len(w[part]))
+                    end = said[part]["e"]
+        reads += list(said.values())
+        # "write": what is read writes itself in with the voice; the rest comes in as the voice ends
+        word = said.get("en")
+        s, size = (word["s"], word["e"] - word["s"]) if word else (t, 0.5)
         write = min(0.6, max(0.35, size * 0.8))
         if first:
-            moves += [((j, "mark"), max(0.0, t - 0.1), 0.4), ((j, "en"), t, write)]
+            moves += [((j, "mark"), max(0.0, s - 0.15), 0.4), ((j, "en"), max(0.0, s - 0.05), write)]
         else:
-            moves += [((j, "en"), t, write), ((j, "mark"), t + max(0.35, size * 0.6), 0.42)]
-        end = at + said[1]
-        rest = list(segs[1:]) if own else []  # the next spoken parts of your own recording
-        for part in parts:
-            n = len(w.get(part) or "")
-            clip = v.get(part)
-            if clip:
-                s = end + 0.3
-                sound.append((s, clip))
-                moves += _glow(j, part, s) + [((j, part), s, max(0.5, clip["dur"] * 0.9))]
-                end = s + clip["dur"]
-            elif rest:
-                a, b = rest.pop(0)
-                moves += _glow(j, part, at + a) + [((j, part), at + a, max(0.5, (b - a) * 0.9))]
-                end = max(end, at + (b if rest else segs[-1][1]))
-            else:
-                s = (max(end, at + segs[-1][1]) if own else end) + 0.22
-                write = 0.55 + 0.006 * n
-                moves += _glow(j, part, s) + [((j, part), s, write)]
-                end = s + write + _reading(w.get(part), 0.022 if part == "def" else 0.016)
-        if own:
-            end = max(end, at + segs[-1][1])
-        t = end + pause
-    return moves, sound, t
+            moves += [((j, "en"), max(0.0, s - 0.05), write), ((j, "mark"), s + max(0.3, size * 0.6), 0.42)]
+        free = max(end - 0.35, s + write * 0.8)
+        for part in ("def", "ar"):
+            if not w.get(part):
+                continue
+            r = said.get(part)
+            s, d = (r["s"], max(0.5, (r["e"] - r["s"]) * 0.9)) if r else (free, 0.55)
+            free = free if r else free + 0.35
+            if part == "ar":  # the tint behind the Arabic comes just before its first letters
+                moves.append(((j, "glow"), s - 0.12, 0.4))
+            moves.append(((j, part), s, d))
+        t = end + gap
+    return moves, reads, sound, end, end + stay
 
 
 # ---------------------------------------------------------------- the room over / under the picture
@@ -238,18 +279,22 @@ def _pads(pic, height):
 
 # ---------------------------------------------------------------- one video
 class _Scene:
-    """One post on screen from t0 to t1. Its pictures are drawn in the background (`open`, one post ahead) while the
-    frames before them are already being encoded, and dropped after it (`close`): a video of 50 posts needs no more
-    memory than one of 2."""
+    """One page on screen from t0 (when it starts to come in, for `come` seconds) to t1. Its pictures are drawn in the
+    background (`open`, one page ahead) while the frames before them are already being encoded, and dropped after it
+    (`close`): a video of 50 pages needs no more memory than one of 2."""
 
-    def __init__(self, page, look, n, of, height, t0, lead, voices, pause, still):
-        self.args, self.look, self.height, self.t0 = (page, look, n, of), look, height, t0
-        self.order, first = _order(page, look)
-        moves, self.sound, t = _schedule(page, voices, first, pause, t0 + lead)
+    def __init__(self, page, look, n, of, height, t0, come, voices, gap, stay, motion):
+        self.args, self.look, self.height, self.t0, self.come = (page, look, n, of), look, height, t0, come
+        self.motion, self.voice0 = motion, t0 + come + BEFORE
+        order, first = _order(page, look)
+        moves, self.reads, self.sound, self.voice1, self.t1 = _schedule(page, voices, first, gap, stay, self.voice0)
         when = {key: (s, d) for key, s, d in moves}
-        self.order = [] if still else self.order
+        self.order = order if motion == "write" else []
         self.when = [when[key] for key in self.order]
-        self.t1 = t + 0.4
+        # nothing is cut off: the last move ends before the page goes
+        rest = max((s + d for s, d in self.when), default=0.0) if motion == "write" else \
+            self.voice1 + (0.0 if motion == "still" else 0.35)
+        self.t1 = max(self.t1, rest)
         self.jobs = None
 
     def open(self, pool):
@@ -258,11 +303,14 @@ class _Scene:
             full = pool.submit(_picture, *self.args, None, memo)
             self.jobs = [pool.submit(_picture, *self.args, set(self.order[k:]), memo) for k in range(n)] + [full]
             self.pads = pool.submit(lambda: _pads(full.result(), self.height))
-            self.last, self.changes = full, {}
+            self.last, self.changes, self.action = full, {}, None
+            if self.motion not in ("write", "still"):
+                self.action = pool.submit(lambda: Action(self.motion, self.args[0], self.look, self.reads, full.result(),
+                                                         lambda ink: _picture(*self.args, None, memo, ink)))
         return self
 
     def close(self):
-        self.jobs, self.changes = [], {}  # `last` and the pads stay: the next post fades in over them
+        self.jobs, self.changes, self.action = [], {}, None  # `last` and the pads stay: the next page comes over them
 
     def change(self, k):
         if k not in self.changes:
@@ -271,6 +319,10 @@ class _Scene:
 
     def at(self, t):
         """(what is on screen at t: equal keys = the same picture, a function that draws it)."""
+        if self.action:
+            if Action.busy(self.motion, self.reads, t):
+                return ("t", t), lambda: self.action.result().frame(t)
+            return "rest", self.last.result
         prog = [(t - s) / d for s, d in self.when]
         moving = [k for k, p in enumerate(prog) if 0 < p < 1 and not self.change(k).empty]
         if not moving:
@@ -286,23 +338,30 @@ class _Scene:
         return ("t", t), draw
 
 
-def make_video(posts, out_path, look, size="square", motion="write", pause=0.8, music="None", music_file=None,
-               music_gain=1.0, voice_gain=1.0, sounds=True, cover=True, progress=None):
-    """posts = [(page, voices, post number, how many posts)] -> out_path (MP4) and (cover) its cover picture.
-    look = the picture's design: style, palette, handle, fonts, layout, en_font, ar_font, hl. Returns the seconds."""
-    height = HEIGHTS.get(size, S)
+def plan(posts, look, height=S, motion="pulse", gap=0.6, stay=1.5, change="slide"):
+    """(the pages as scenes, the length of the video in seconds)."""
     scenes, t = [], 0.0
-    for page, voices, n, of in posts:
-        scenes.append(_Scene(page, look, n, of, height, t, FADE + 0.2 if scenes else 0.35, voices,
-                             max(0.0, float(pause)), motion == "still"))
+    for k, (page, voices, n, of) in enumerate(posts):
+        come = page_moves.LENGTH[page_moves.pick(change, k)] if k else 0.0
+        scenes.append(_Scene(page, look, n, of, height, t, come, voices, max(0.0, float(gap)), max(0.0, float(stay)),
+                             motion))
+        scenes[-1].move = page_moves.pick(change, k) if k else ""
         t = scenes[-1].t1
-    dur = max(t, MIN_LEN)
-    scenes[-1].t1 = dur
+    scenes[-1].t1 = math.ceil(round(max(t, MIN_LEN) * FPS, 3)) / FPS  # picture and sound end together, on a whole frame
+    return scenes, scenes[-1].t1
 
+
+def make_video(posts, out_path, look, size="square", motion="pulse", gap=0.6, stay=1.5, change="slide", music="None",
+               music_file=None, music_gain=1.0, voice_gain=1.0, sounds=True, cover=True, progress=None):
+    """posts = [(page, voices, post number, how many posts)] -> out_path (MP4) and (cover) its cover picture.
+    look = the picture's design: style, palette, handle, fonts, layout, en_font, ar_font, hl; motion = MOTIONS, change =
+    page_moves.MOVES, gap = s between two words of a page, stay = s a page stays after its voice. Returns the seconds."""
+    height = HEIGHTS.get(size, S)
+    scenes, dur = plan(posts, look, height, motion, gap, stay, change)
     mx = Mixer(dur)
     for sc in scenes:
         for s, clip in sc.sound:
-            i = int(s * SR)
+            i = max(0, int(round(s * SR)))
             x = clip["x"][:max(0, mx.n - i)]
             mx.voice[i:i + len(x)] += x * float(voice_gain)
             mx.has_voice = True
@@ -310,6 +369,9 @@ def make_video(posts, out_path, look, size="square", motion="write", pause=0.8, 
             for (_, part), (s, _) in zip(sc.order, sc.when):
                 if part == "en":
                     mx.add(max(0.0, s - 0.02), mx.pop(), 0.07)
+            hear = page_moves.sound(mx, sc.move)
+            if hear:
+                mx.add(sc.t0, *hear)
     if music_file and os.path.isfile(music_file):
         mx.music_file(music_file, [], float(music_gain))
     else:
@@ -329,8 +391,7 @@ def make_video(posts, out_path, look, size="square", motion="write", pause=0.8, 
         if os.path.exists(wav):
             os.remove(wav)
     if cover:
-        pic, (top, bot) = scenes[0].last.result(), scenes[0].pads.result()
-        Image.fromarray(np.concatenate([top, pic, bot]) if height > S else pic).save(
+        Image.fromarray(_whole(scenes[0].last.result(), scenes[0].pads.result())).save(
             os.path.splitext(out_path)[0] + " cover.png")
     return dur
 
@@ -339,34 +400,36 @@ def _ease(p):
     return p * p * (3 - 2 * p)
 
 
-def _blend(a, b, q):
-    return (a + (b.astype(np.float32) - a) * q + 0.5).astype(np.uint8) if len(b) else b
+def _whole(pic, pads):
+    """The picture with its strips over and under it."""
+    return np.concatenate([pads[0], pic, pads[1]]) if len(pads[0]) else pic
 
 
 def _frames(scenes, dur, pool):
     """The frames in order, each as its raw bytes in pieces (top strip, picture, bottom strip); while nothing moves
     the same pieces again."""
-    last_key, last, k = None, None, 0
+    last_key, last, k, old = None, None, 0, None
     for sc in scenes[:2]:
         sc.open(pool)
     for i in range(int(round(dur * FPS))):
         t = i / FPS
         if k < len(scenes) - 1 and t >= scenes[k].t1:
+            old = _whole(scenes[k].last.result(), scenes[k].pads.result())
             scenes[k].close()
             k += 1
             for sc in scenes[k:k + 2]:
                 sc.open(pool)
         sc = scenes[k]
         key, draw = sc.at(t)
-        q = (t - sc.t0) / FADE if k else 1.0
-        key = (k, key) if q >= 1 else (k, key, i)
+        p = (t - sc.t0) / sc.come if k and sc.come else 1.0
+        key = (k, key) if p >= 1 else (k, key, i)
         if key != last_key:
-            pic, (top, bot) = draw(), sc.pads.result()
-            if q < 1:  # the next post comes in over the last one: the same paper, only the words change
-                old = scenes[k - 1]
-                pic = _blend(old.last.result(), pic, _ease(q))
-                top, bot = (_blend(a, b, _ease(q)) for a, b in zip(old.pads.result(), (top, bot)))
-            last_key, last = key, [bytes(x) if isinstance(x, bytes) else x.tobytes() for x in (top, pic, bot)]
+            if p < 1:  # the page is still coming in
+                last = [page_moves.blend(sc.move, old, _whole(draw(), sc.pads.result()), p).tobytes()]
+            else:
+                top, bot = sc.pads.result()
+                last = [bytes(x) if isinstance(x, bytes) else x.tobytes() for x in (top, draw(), bot)]
+            last_key = key
         yield last
 
 
