@@ -65,6 +65,7 @@ from engine import text_batch
 from engine import vocab_batch
 from engine import word_import
 from engine import word_posts
+from engine import page_moves
 from engine import post_video
 from engine import post_voices as pvoice
 from engine.list_designs import EX_STYLES, HIDE_STYLES, WAIT_STYLES, PALETTE_CHOICES, font_choices
@@ -209,11 +210,14 @@ One question per block, 3 or 4 options, a `*` after the correct one, optional `>
 - The word is highlighted in the example automatically; `*stars*` choose other words.
 - Every render also saves a **cover picture** next to the video. 5 items ≈ 60 s at Normal pace; the preview warns
   above 60 s (Facebook Reels).
-- **🖼️ Image posts → 🎬 Videos with my voice:** the pictures as videos, each word writing itself in while it is read. Every
-  word of the sheet is in one table: pick a voice, *Make voices*, then listen and approve (**Space** listen · **Enter**
-  approve and hear the next · **R** new take · **← →** earlier takes). Any word can have another voice, be read
-  differently (✏️) or use your own MP3: drop files on a word, or many at once (named after the word, or numbered). An
-  approved voice is kept, whatever you change later. This page has its own ElevenLabs settings, music and volumes.
+- **🖼️ Image posts → 🎬 Videos with my voice:** the pictures as videos, read by your voice. **Movement** = what
+  happens to the text being read (pulse, grow, spotlight, a marker or a colour that follows the voice, written in, or
+  nothing). **From page to page** = slide, page turn … A page stays for its whole voice + the seconds you choose
+  (1.5). Every word of the sheet is in one table: pick a voice, *Make voices*, then listen and approve (**Space**
+  listen · **Enter** approve and hear the next · **R** new take · **← →** earlier takes). Any word can have another
+  voice, be read differently (✏️) or use your own MP3: drop files on a word, or many at once (named after the word, or
+  numbered). An approved voice is kept, whatever you change later. This page has its own ElevenLabs settings, music
+  and volumes.
 - **📊 Excel batch:** one item per row, one video per group (or in sheet order), lesson numbers count up.
 - **Word list page** (`type: list`): up to 6 words with their Arabic meanings on one page, read one after another
   with clips `w1_1`, `w1_2` … — the word being read lights up. Six designs in 📃 Word list: **Editorial**
@@ -2380,7 +2384,7 @@ def posts_ui():
                 p_go=p_go, p_info=p_info, p_gal=p_gal, p_zip=p_zip, vid=dict(vid, tab=vid_tab))
 
 
-PV_HELP = ("**The pictures as videos**, in the design of 🖼️ Pictures: each word writes itself in while your voice reads it. "
+PV_HELP = ("**The pictures as videos**, in the design of 🖼️ Pictures: the text moves while your voice reads it. "
            "**1** pick a voice and press *Make voices* · **2** listen and approve · **3** make the videos.")
 
 
@@ -2412,14 +2416,21 @@ def post_videos_ui():
     gr.Markdown("**🎬 The videos**")
     with gr.Row():
         size = gr.Dropdown(post_video.SIZES, value="square", label="Size",
-                           info="Square = just the picture · vertical = Reels, Shorts, TikTok")
+                           info="Square = just the picture · portrait = Facebook feed · vertical = Reels, Shorts, TikTok")
         per = gr.Number(value=1, precision=0, minimum=0, label="Posts per video",
                         info="1 = a video for every post · 0 = all posts in one video")
-        motion = gr.Dropdown(post_video.MOTIONS, value="write", label="Movement")
+        motion = gr.Dropdown(post_video.MOTIONS, value="pulse", label="Movement",
+                             info="What happens to the text while it is being read")
     with gr.Row():
-        pause = gr.Slider(0, 3, value=0.8, step=0.1, label="Pause after each word (s)")
+        change = gr.Dropdown(page_moves.MOVES, value="slide", label="From page to page",
+                             info="For videos with several posts")
+        stay = gr.Slider(0, 5, value=1.5, step=0.1, label="Page stays after its voice (s)",
+                         info="A page lasts as long as its voice + this")
+        gap = gr.Slider(0, 3, value=0.6, step=0.1, label="Pause between words (s)",
+                        info="On a page with several words")
+    with gr.Row():
         v_gain = gr.Slider(0, 2, value=1.0, step=0.05, label="Voice volume")
-        sounds = gr.Checkbox(value=True, label="Soft pop when a word appears")
+        sounds = gr.Checkbox(value=True, label="Soft sounds (a page moves, a word appears)")
     with gr.Row():
         music = gr.Dropdown(post_video.MUSIC, value="None", label="Background music",
                             info="It goes down by itself while the voice speaks")
@@ -2434,9 +2445,9 @@ def post_videos_ui():
     files = gr.File(label="Your videos — each one appears here as soon as it is ready", file_count="multiple",
                     visible=False, height=260)
     return dict(acc=acc, key=key, load_v=load_v, model=model, speed=speed, stab=stab, sim=sim, read=read, data=data,
-                ops=ops, slow=slow, size=size, per=per, motion=motion, pause=pause, v_gain=v_gain, sounds=sounds,
-                music=music, m_gain=m_gain, m_file=m_file, note=note, prev=prev, go=go, halt=halt, zip=zipb,
-                files=files)
+                ops=ops, slow=slow, size=size, per=per, motion=motion, change=change, stay=stay, gap=gap, v_gain=v_gain,
+                sounds=sounds, music=music, m_gain=m_gain, m_file=m_file, note=note, prev=prev, go=go, halt=halt,
+                zip=zipb, files=files)
 
 
 def wire_wl_import(ui, pv, fields, items_box, audio_box):
@@ -2789,7 +2800,8 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
     ui["tab"].select(opened, src, table, show_progress="hidden")
 
     # ---------------------------------------------------------------- the videos
-    opts = [ui["size"], ui["motion"], ui["pause"], ui["music"], ui["m_file"], ui["m_gain"], ui["v_gain"], ui["sounds"]]
+    opts = [ui["size"], ui["motion"], ui["change"], ui["stay"], ui["gap"], ui["music"], ui["m_file"], ui["m_gain"],
+            ui["v_gain"], ui["sounds"]]
     out = [pv["post_vid"], pv["post_info"], ui["files"], ui["zip"], ui["prev"], ui["go"]]
 
     def start(request: gr.Request):
@@ -2807,6 +2819,7 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
             pgs, _ = post_pages(sheet, tab, per, title, sub)
             words = _pv_words(sheet, tab)
             rows, clips = pvoice.rows(words, DATA_DIR), pvoice.voices_of(words, DATA_DIR)
+            said = pvoice.load(DATA_DIR)["settings"]["read"]
             posts, i = [], 0
             for pg in pgs:
                 n = len(pg["words"])
@@ -2817,7 +2830,8 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
             if not vids:
                 raise ValueError("Approve the voices first: a video is made when all its words are approved.")
             look = dict(style=style, palette=pal, handle=handle, fonts=font, layout=lay, en_font=fen, ar_font=far, hl=hl)
-            opt = dict(zip(("size", "motion", "pause", "music", "music_file", "music_gain", "voice_gain", "sounds"), o))
+            opt = dict(zip(("size", "motion", "change", "stay", "gap", "music", "music_file", "music_gain", "voice_gain",
+                            "sounds"), o))
             if not first:
                 out_dir = os.path.join(OUT_DIR, f"post_videos_{_stamp()}")
                 os.makedirs(out_dir, exist_ok=True)
@@ -2828,7 +2842,7 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
                 check_stop()
                 name = "_post_preview" if first else post_video.video_name(k, [w for p, _ in g for w in p[0]["words"]])
                 path = os.path.join(out_dir, name + ".mp4")
-                plan = [(p[0], [{x: post_video.load_clip(f) for x, f in v.items()} for v in p[1]], n, len(pgs))
+                plan = [(p[0], [{x: post_video.load_clip(f, said) for x, f in v.items()} for v in p[1]], n, len(pgs))
                         for p, n in g]
                 post_video.make_video(plan, path, look, cover=not first, progress=lambda x: part.update({k: x}), **opt)
                 part[k] = 1.0

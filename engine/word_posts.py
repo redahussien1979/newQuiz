@@ -92,15 +92,29 @@ def _again(make, w, *args, **kw):
     memo = _OPT.get("memo")
     if memo is None:
         return make(w, *args, **kw)
-    key = (make, w["j"], frozenset(p for p in ("en", "def", "ar") if _hid(w, p)), args, tuple(sorted(kw.items())))
+    key = (make, w["j"], frozenset(p for p in ("en", "def", "ar") if _hid(w, p)),
+           tuple(_ink(w, p) for p in ("en", "ipa", "def", "ar")), args, tuple(sorted(kw.items())))
     if key not in memo:
         memo[key] = make(w, *args, **kw)
     return memo[key]
 
 
-def _unsaid(w, part, im):
-    """A text image, or an empty one of the same size while that part of the word is hidden."""
-    return Image.new("RGBA", im.size, (0, 0, 0, 0)) if im is not None and _hid(w, part) else im
+def _ink(w, part):
+    """🎬 Videos: post(ink={(word index, part): colour}) writes that text ("en", "ipa", "def", "ar") in one flat
+    colour, None = leaves only the text out (its mark, glow or bubble stays). "" = as designed."""
+    return (_OPT.get("ink") or {}).get((w.get("j"), part), "")
+
+
+def _unsaid(w, part, im, ink=None):
+    """A text image as it is drawn now: as designed, in the flat colour of `_ink` (ink = its name there when it is not
+    the part's), or an empty one of the same size while it is hidden."""
+    col = _ink(w, ink or part)
+    if im is None or (col == "" and not _hid(w, part)):
+        return im
+    out = Image.new("RGBA", im.size, tuple(col or (0, 0, 0)) + (0,))
+    if col and not _hid(w, part):
+        out.putalpha(im.getchannel("A"))
+    return out
 
 
 LAYOUTS = [("Side by side (English left · Arabic right)", "side"), ("Stacked (word, then its meaning under it)",
@@ -313,7 +327,7 @@ def _entry_img(w, k, f_en, c_en, c_ipa, en=64, ipa=34, w_en="Bold", align="l", w
     the design has for it (px); without it the meaning wraps at DEF_WRAP x k. head_gap = extra room under the word
     line (px) before what comes under it (IPA / meaning), for a mark drawn under the word."""
     e = _unsaid(w, "en", _t(f_en, w["en"], en * k, c_en, w_en))
-    i = _unsaid(w, "en", _ipa(w["ipa"], ipa * k, c_ipa)) if w.get("ipa") else None
+    i = _unsaid(w, "en", _ipa(w["ipa"], ipa * k, c_ipa), "ipa") if w.get("ipa") else None
     if not w.get("def"):
         return (_pad_below(e, head_gap) if i is not None else e), i
     # readable on a phone (DEF_MIN), unless the page is crowded; always clearly smaller than the word itself
@@ -1063,7 +1077,7 @@ def _draw_chat(page, pal, handle, n, of):
         for w in words:
             e, i = _entry(w, k, INTER, (25, 25, 30), (110, 110, 120), en=48, ipa=27, w_en="SemiBold",
                           wrap=S * 0.5)
-            a = _t(VAZIR, w["ar"], 46 * k, me_ink, "Bold")
+            a = _unsaid(w, "ar", _t(VAZIR, w["ar"], 46 * k, me_ink, "Bold"))
             lw = max(_vis_w(e), _vis_w(i) if i is not None else 0) + 2 * pad + 10
             lh = _h(e) + (_h(i) + 6 if i is not None else 0) + 2 * pad
             rw, rh = _vis_w(a) + 2 * pad + 96, _h(a) + 2 * pad
@@ -2374,11 +2388,11 @@ _DRAW = {"cards": _draw_cards, "grid": _draw_grid, "table": _draw_table, "notebo
 
 
 def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0, layout="side",
-         en_font="", ar_font="", hl="glow", hide=None, memo=None):
+         en_font="", ar_font="", hl="glow", hide=None, memo=None, ink=None):
     """One page of words as a square RGB image (fonts = a FONT_SETS number, 0 = the design's own; layout = "side" /
     "stack" for the highlight designs; en_font / ar_font = any library font for that language, over `fonts`;
     hl = a WORD_HIGHLIGHTS key for the poster designs; hide = {(word index, part)} left out, see _hid;
-    memo = a dict kept between drawings of this very page, see _again)."""
+    ink = {(word index, part): colour or None}, see _ink; memo = a dict kept between drawings of this very page, see _again)."""
     words = [dict(j=j, en=w["en"], ar=w["ar"], ipa=w.get("ipa", ""), **({"def": w["def"]} if w.get("def") else {}),
                   **({"alts": list(w["alts"])} if len(w.get("alts") or []) > 1 else {}))
              for j, w in enumerate(page.get("words", []))][:6]
@@ -2392,7 +2406,7 @@ def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0
         _OPT.update(recolour=not own and palette not in MONO_SETS,
                     layout=layout if layout in dict((v, v) for _, v in LAYOUTS) else "side",
                     hl=hl if hl in dict((v, v) for _, v in WORD_HIGHLIGHTS) else "glow",
-                    hide=hide, memo=memo)
+                    hide=hide, memo=memo, ink=ink)
         try:
             return fn(pg, DEFAULT_PALETTE if own else palette, handle or "", n, of).convert("RGB")
         finally:
