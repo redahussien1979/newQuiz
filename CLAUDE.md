@@ -173,6 +173,27 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   shade of its word's colour (`_CM_TINTS` / `_CM_PASTEL` / `_CM_INKS`; a colour set: `pens` lightened / `inks`);
   look-dict `gaps` = (gap_in, gap_out, px, py). Always stacked; they ignore the Word highlight menu. The user loves
   the colour-matched Arabic and the watercolour brush.
+- 🖼️ Image posts → 🎬 Videos with my voice (`app.post_videos_ui` / `wire_post_videos`, an inner tab beside 🖼️ Pictures; the
+  sheet on top is shared, the look = the Pictures settings; right column `post_tabs` picture / `post_vid`). The user wants
+  this page independent: its own ElevenLabs settings, music, volumes — never shared with the other pages.
+  `engine/post_voices.py` = the voices: DATA_DIR/posts_voice/store.json + mp3s (settings, the account's voices with
+  free sample urls, per word — key = its text — takes / own voice / `say` / approved). `rows` = what the table shows,
+  `make` / `make_all` (4 at once, "busy" 429 waits and retries; only missing clips are paid: a clip with the same text +
+  voice in any take is reused), `approve` pins the take (later settings never touch it), `add_own` / `match_files` (own
+  recordings by word in the name, number, else order — never over an approved word). Clips per part `en` / `def` / `ar`
+  ("The voice reads"), one clip `all` for an own recording. Eleven v3 gets no previous_text / next_text (refused).
+  The table is drawn in the browser (`PV_JS` in `#pv-tab`, from the JSON in the hidden `#pv-data`, `_pv_state`): actions go
+  back through `#pv-ops` (quick) / `#pv-make` (ElevenLabs) — both on `.change` (Gradio 6 does not send `.input` for a value
+  set by script), each action has an id and is done once (Gradio 5 fires change twice: `_pv_done`); Gradio 6 only changes
+  the text inside `#pv-data`, so new data is seen by `data-v`, not by a new element. Test with Gradio 5 and 6.
+  `engine/post_video.py` = the videos: `word_posts.post(hide={(word, part)}, memo=)` draws the same picture with parts left
+  out (`_hid` / `_unsaid`: they keep their room), so the last frame IS the picture in every design; a `_Change` animates
+  only what differs between two of them (wipe line by line, Arabic right to left / fade / rise for Chat). A new design
+  must honour `_hid` for its marks (+ text not made by `_entry` / `_ar_img`); marks drawn before the word: `_MARK_FIRST` /
+  `_HL_FIRST`. `_schedule` = the timing from the clips (silence trimmed, equal loudness: `load_clip`). Square / 4:5 /
+  9:16: `_pads` carries the picture's own edge on. Still frames are sent again as the same bytes, pictures are drawn in
+  the background while FFmpeg encodes, several videos at once (`make`). Colours written as BT.709 (exactly the picture's).
+  `post()` without `hide` must stay pixel-identical.
 - English tabs (English Words incl. Words video, Texts, News): handle `@logolept AR EN` (`app.EN_HANDLE`, `style_tab(handle_default)`, their examples)
 - `engine/templates/words_video.py` — template `wordsvideo`, English Words sub-tab 🎬 Words video (after 🖼️ Image
   posts; `app.words_video_ui` / `wire_words_video`, own project bar, shares 🎨 Style & sound + 🔚 Ending; its preview
