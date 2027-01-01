@@ -290,13 +290,19 @@ def _tall(rtl):
     return _metrics[key]
 
 
+def own_font_file(look):
+    """The design's own font (LOOKS key `font`), or None: it is drawn in the app's font."""
+    fam = LOOKS.get(look, {}).get("font")
+    return core._family_file(fam) if fam else None
+
+
 def draw_question(q, i, n, lang="ar", handle="", look="light", size="story", header=("count", "level", "progress"),
                   cta=None, own_font=True, zoom=None):
     """_draw_question; own_font = no font chosen in the app: the design is drawn in its own font (LOOKS key `font`);
     zoom = zoom_text's settings (dict): a tiny text laid on the finished picture, which stays as it is."""
-    fam, old = LOOKS.get(look, {}).get("font"), core._state["font"]
-    if own_font and fam:
-        core._state["font"] = core._family_file(fam) or old
+    old = core._state["font"]
+    if own_font:
+        core._state["font"] = own_font_file(look) or old
     try:
         im = _draw_question(q, i, n, lang, handle, look, size, header, cta)
         zoom = zoom_for(q, zoom)
@@ -320,26 +326,34 @@ def zoom_for(q, zoom):
     return zoom if zoom["text"] else None
 
 
-def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2]):
+def zoom_text(im, text, at=ZOOM_AT, angle=90, size=ZOOM_SIZES[2], font=None):
     """A text too small to notice, read by zooming in. at = its middle, angle = its direction (90 = reads upwards).
-    Always in Cairo (clear at this size), in a tone of what is behind it. It moves up to 80 px from `at` to the
-    calmest spot, so it never lands on letters, a frame or a pattern. Nothing else in the picture changes."""
+    In the picture's font (font = its file, None = the chosen one), letters as tall as Cairo's at this size, in a tone of
+    what is behind it. It moves up to 80 px from `at` to the calmest spot, so it never lands on letters, a frame or a
+    pattern. Nothing else in the picture changes."""
     a = np.radians(angle)
     room = min(im.width * 0.92 / max(abs(np.cos(a)), 1e-6), im.height * 0.88 / max(abs(np.sin(a)), 1e-6))
     masks, seen, old = [], set(), core._state["font"]
-    core._state["font"] = core.DEFAULT_FONT
     try:
+        rtl, font = core.is_rtl(str(text)), font or old
+        core._state["font"] = core.DEFAULT_FONT
+        size *= _tall(rtl)
+        core._state["font"] = font
+        core._state["font"] = core._font_for("ا" if rtl else "H")  # Cairo for Arabic in a font without it
+        size /= _tall(rtl)
+        core._state["font"] = font
+        big8, big4 = round(size * 8), round(size * 4)
         for share in (1, 0.62, 0.42, 0.28):  # a long text: one long line, or more and shorter ones
             lines = []
             for part in str(text or "").splitlines():  # measured big: tiny sizes round the widths
                 part = core._spell_symbols(part)
-                n = len(wrap(part, size * 8, "Bold", room * share * 8))
+                n = len(wrap(part, big8, "Bold", room * share * 8))
                 if n:  # an empty line is left out; several lines are made even
-                    lines += _balanced(part, size * 8, "Bold", room * share * 8, n) if n > 1 else [part]
+                    lines += _balanced(part, big8, "Bold", room * share * 8, n) if n > 1 else [part]
             if lines and tuple(lines) not in seen:
                 seen.add(tuple(lines))
-                rows = [_line(l, size * 4, (0, 0, 0), "Bold") for l in lines]  # drawn 4x, turned, then scaled down
-                pitch = int(size * 4 * 1.7)
+                rows = [_line(l, big4, (0, 0, 0), "Bold") for l in lines]  # drawn 4x, turned, then scaled down
+                pitch = int(big4 * 1.7)
                 big = Image.new("L", (max(r.width for r, _ in rows) + 16, pitch * (len(rows) + 1)), 0)
                 for j, (r, base) in enumerate(rows):
                     big.paste(r.getchannel("A"), ((big.width - r.width) // 2, pitch * (j + 1) - base), r.getchannel("A"))

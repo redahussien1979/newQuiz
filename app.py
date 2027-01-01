@@ -1448,8 +1448,8 @@ def quiz_images_tab():
                         with gr.Row():
                             z_text = gr.Textbox(value="", lines=2, max_lines=4, label="🔍 Zoom text (optional)", scale=3,
                                                 placeholder="empty = none",
-                                                info="Tiny text seen only by zooming in; the design stays as it is. "
-                                                     "Click the preview where you want it.")
+                                                info="Tiny text seen only by zooming in, in the picture's font; the "
+                                                     "design stays as it is. Click the preview where you want it.")
                             z_turn = gr.Dropdown(QI_TURNS, value=90, label="Its direction", scale=2, min_width=150)
                             z_size = gr.Slider(quiz_cards.ZOOM_SIZES[0], quiz_cards.ZOOM_SIZES[1],
                                                value=quiz_cards.ZOOM_SIZES[2], step=1, label="Its size (px)", scale=2,
@@ -1537,7 +1537,8 @@ def wire_quiz_images(ui):
             look = looks[(k - 1) % len(looks)]
             pic = quiz_cards.draw_question(items[k - 1], k - 1, n, look=look, **opts)
             if zoom:
-                pic, peek = _qi_zoom(pic, zoom)
+                own = quiz_cards.own_font_file(look) if opts["own_font"] else None
+                pic, peek = _qi_zoom(pic, dict(zoom, font=own))
         except Exception as e:
             return gr.update(), gr.update(), f"⚠️ {_msg(e)}", gr.update(), gr.update(), gr.update()
         w, h = quiz_cards.SIZES[size]

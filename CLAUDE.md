@@ -68,7 +68,8 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   equally; the preview shows the design picture # gets. Font box: ↑ / ↓ (`QI_FONT_JS` → the ▲ ▼ buttons → `_qi_step`)
   = next font at once, skipping fonts with no Arabic for an Arabic question. Check a change on: 2 / 3 / 4 options, very
   long texts, all 3 sizes, header on / off, number 100+, every Arabic font.
-  🔍 Zoom text (optional, `zoom_text` / `draw_question(zoom=)`): a tiny Cairo text (5-14 px, 7 = usual) laid on the
+  🔍 Zoom text (optional, `zoom_text` / `draw_question(zoom=)`): a tiny text (5-14 px, 7 = usual) in the picture's font (Font
+  box, or the design's own; letters as tall as Cairo's in every font) laid on the
   finished picture, read only by zooming in — nothing else may change (the user's rule). Any direction (`QI_TURNS`), any
   place: a click on the preview (`img.select` → `z_at`, share of width / height), then the calmest spot within 80 px;
   tone from what is behind it. `_qi_zoom` also returns it enlarged for the view under the box.
