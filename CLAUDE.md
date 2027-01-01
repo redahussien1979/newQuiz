@@ -75,6 +75,10 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   tone from what is behind it. `_qi_zoom` also returns it enlarged for the view under the box.
   `z_expl` tick box = each picture's own explanation (`zoom_for`: item `expl` = the sheet's Explanation column or a
   typed `>` line; none = the typed text). A long text is tried as one line or 2-4 shorter ones; the calmest wins.
+  📐 2048 px JPG for Facebook (`sharp` tick box, off by default = the 1080 PNGs unchanged): `draw_question(sharp=True)` =
+  the finished picture enlarged (`enlarge`, longest side `SHARP`) and the zoom text drawn again at that size on the same
+  place; `make_images` then writes q01.jpg (quality 95). Why: Facebook keeps at most 2048 px on the longest side (4K is
+  shrunk to it) and turns every upload into a JPG; a 7 px zoom text at 1080 blurs there, at 2048 it stays clear.
 - `engine/batch.py` — MCQ from an Excel/CSV sheet: parse rows + audio, split into N-question videos
 - `engine/tl_batch.py` — Timeline from an Excel/CSV sheet: one row = one video (countries + values + texts);
   template `projects/countries_template.xlsx`
