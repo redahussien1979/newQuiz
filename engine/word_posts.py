@@ -12,7 +12,7 @@ import threading
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from .core import ROOT, is_rtl, text_img_in
+from .core import ROOT, is_rtl, text_img_in, trim_text
 from .list_designs import (ALEXANDRIA, BALOO, DMSANS, DUOS, FREDOKA, INTER, LITERATA, MONTSERRAT,
                            PLEX_B, POPPINS_B, POPPINS_K, RUBIK, TAJAWAL, VAZIR, _circle_mask, _colored, _font,
                            _grad_text, _lum, _mix, _round_mask, _vis_w)
@@ -23,7 +23,8 @@ IPA_FONT = os.path.join(ROOT, "fonts", "NotoSans-Bold.ttf")
 AMIRI = _font("Amiri", "Amiri-Bold.ttf")
 
 # the app's menu: the highlight designs (clean page, clear type, one real-looking mark per word)
-STYLES = [("Highlighter", "highlighter"), ("Brush strokes", "brush"), ("Swoosh", "swoosh"), ("Washi tape", "tape"),
+# (Brush strokes, "brush", is out of the menu: the user did not like it. post() still draws it for older choices.)
+STYLES = [("Highlighter", "highlighter"), ("Swoosh", "swoosh"), ("Washi tape", "tape"),
           ("Soft highlight", "soft"), ("Pencil", "pencil"), ("Document", "document"),
           ("Sky cards", "skycards"), ("Swiss", "swiss"), ("Chat", "chat"),
           ("Torn paper", "torn"), ("Clouds", "clouds"),
@@ -39,10 +40,73 @@ DEFAULT_STYLE = "highlighter"
 DEFAULT_PALETTE = "navy_juice"  # the colours the designs were made with ("own")
 
 
+# full-page colour sets: page (the paper), ink (English + title), ar (the Arabic), marks (the highlights, the first =
+# the main one), inks (a deep colour for each mark: the Colour match Arabic; the first = torn paper / chat bar) and
+# strokes (the Brush strokes under white type, without = the inks). Light or bright pages, never dark ones; every text
+# colour reads at 4.5 : 1 or more.
+PAGE_SETS = {
+    "p_aqua": ("Aqua + coral", dict(page="C4ECEE", ink="08343F", ar="B3261A",
+        marks=("FFA38C", "FFFFFF", "FFE08A"), inks=("0B6070", "B3321F", "7A4B00"),
+        strokes=("0B6070", "B3321F", "274690"))),
+    "p_butter": ("Butter yellow + cobalt", dict(page="FFE99A", ink="111E55", ar="1B3FC2",
+        marks=("94BBFF", "FFFFFF", "FFB08A"), inks=("1B3FC2", "0B5C57", "A03010"))),
+    "p_pink": ("Pink + cherry", dict(page="FFD0DD", ink="3F0A22", ar="BE0F49",
+        marks=("FFFFFF", "FFE17A", "DDBBFF"), inks=("B80F49", "7A4300", "6A2AA8"),
+        strokes=("B80F49", "6A2AA8", "1F4F7A"))),
+    "p_lilac": ("Lilac + lemon", dict(page="DACDFF", ink="26124F", ar="6A1FC9",
+        marks=("FFEE5C", "FFFFFF", "FFB8D6"), inks=("5B21B6", "14507A", "A3165C"))),
+    "p_sky": ("Sky blue + sunshine", dict(page="C0DDFF", ink="0A2450", ar="0B4BB0",
+        marks=("FFDD3D", "FFFFFF", "FFBDA0"), inks=("0B4BB0", "6B4A00", "A3320F"),
+        strokes=("0B4BB0", "A3320F", "0E5A5E"))),
+    "p_matcha": ("Matcha + rust", dict(page="D0E4AA", ink="17331D", ar="A03508",
+        marks=("FFF8DF", "FFD45C", "FFBFA8"), inks=("23602B", "9A3115", "6E4600"),
+        strokes=("23602B", "9A3115", "0F5257"))),
+    "p_peach": ("Peach + teal", dict(page="FFCBA8", ink="43170B", ar="07575B",
+        marks=("FFF6EA", "A8E3DC", "FFDF70"), inks=("07575B", "9C2F0B", "6E4300"),
+        strokes=("07575B", "9C2F0B", "5B2A6E"))),
+    "p_mint": ("Mint + raspberry", dict(page="BAF0D5", ink="0A3429", ar="A80F47",
+        marks=("FFA6C6", "FFFFFF", "FFE27A"), inks=("A80F47", "0B5E47", "6E4A00"),
+        strokes=("A80F47", "0B5E47", "1F3F7A"))),
+    "p_latte": ("Latte + forest green", dict(page="E8D3BA", ink="3A1C0F", ar="17593A",
+        marks=("FFFBF2", "F5BE80", "C2DDB4"), inks=("17593A", "8A3A06", "6B3415"),
+        strokes=("17593A", "8A3A06", "3A1C0F"))),
+    "p_white": ("Clean white + red", dict(page="FFFFFF", ink="121216", ar="B91414",
+        marks=("FFB9AF", "FFE17A", "BBD5FF"), inks=("C81E1E", "7A4D00", "1F4FB8"),
+        strokes=("C81E1E", "1F4FB8", "16161A"))),
+    "p_sun": ("Sunflower + black", dict(page="FFC928", ink="17130A", ar="A31212",
+        marks=("FFFFFF", "FFF3BC", "FFA27C"), inks=("1E1A12", "8F1414", "123F7A"))),
+    "p_coral": ("Coral + navy", dict(page="FF9C82", ink="2E0A0C", ar="0A2F73",
+        marks=("FFF6E6", "FFDD7A", "FFCBD8"), inks=("0A2F73", "7A0F1C", "5A2E00"),
+        strokes=("0A2F73", "7A0F1C", "0E4F52"))),
+    "p_turquoise": ("Turquoise + berry", dict(page="52D3CB", ink="06243D", ar="7D0E45",
+        marks=("FFFFFF", "FFE15A", "FFBFAD"), inks=("0B2E5E", "7D0E45", "5A3A00"),
+        strokes=("0B2E5E", "7D0E45", "3B2A7A"))),
+    "p_periwinkle": ("Periwinkle + tangerine", dict(page="AAB9FF", ink="0E1242", ar="7C2500",
+        marks=("FFB45E", "FFFFFF", "FFEF80"), inks=("2B2FA8", "7A2A00", "0B4F57"))),
+}
+
+
+def _hex(c):
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _set(name):
+    """A full-page set as colours, with the ones made from it: grey (IPA, English meaning), line (rules),
+    on_white (the first mark that shows on white) and paper (the page is plain white)."""
+    t = {k: _hex(v) if isinstance(v, str) else tuple(_hex(x) for x in v) for k, v in PAGE_SETS[name][1].items()}
+    grey = next((g for g in (_mix(t["ink"], t["page"], q) for q in (0.24, 0.18, 0.12, 0.06))
+                 if all(_contrast(g, c) >= 4.6 for c in (t["page"], *t["marks"]))), t["ink"])
+    white = (255, 255, 255)
+    return dict(t, grey=grey, line=_mix(t["ink"], t["page"], 0.8), strokes=t.get("strokes", t["inks"]),
+                on_white=next((m for m in t["marks"] if _contrast(m, white) >= 1.15), t["marks"][-1]),  # shows on a card
+                paper=t["page"] == white)
+
+
 def palette_choices():
-    """The Colours menu: the designs' own colours first, then every set (they recolour the whole design)."""
+    """The Colours menu: the designs' own colours first, then the full-page sets (page, text and highlights), then the
+    sets that recolour the marks."""
     from .list_designs import DUO_CHOICES
-    return [("🎨 Design's own colours", "own")] + list(DUO_CHOICES)
+    return [("🎨 Design's own colours", "own")] + [(f"✨ {n}", k) for k, (n, _) in PAGE_SETS.items()] + list(DUO_CHOICES)
 
 
 # ---------------------------------------------------------------- fonts
@@ -225,6 +289,9 @@ def _readable(bg):
 
 
 def _tones(pal):
+    ps = _OPT.get("set")
+    if ps:
+        return ps["inks"][0], ps["marks"][0], ps["ar"]
     t = DUOS.get(pal) or DUOS[DEFAULT_PALETTE]
     return t[0], t[1], (t[2] if len(t) > 2 else t[1])
 
@@ -975,7 +1042,8 @@ def _draw_bento(page, pal, handle, n, of):
 def _draw_swiss(page, pal, handle, n, of):
     """International typographic style: off-white, a strict grid, huge flush-left title, big numbers, one accent."""
     dk, ac, ac2 = _tones(pal)
-    bg, ink = (243, 241, 236), (17, 17, 17)
+    ps = _OPT.get("set") or {}
+    bg, ink = ps.get("page", (243, 241, 236)), ps.get("ink", (17, 17, 17))
     red = next((c for c in (ac2, ac) if _contrast(c, bg) >= 3), None)
     if red is None:  # a light set: its accent deepened towards navy (still the set's colour), else ink
         red = _page_tones(pal)[3] if pal in MONO_SETS else dk
@@ -998,14 +1066,14 @@ def _draw_swiss(page, pal, handle, n, of):
     top = y + 14
     ys, rh = _rows(top, _high() - 100, len(words), 0)
     xl, xr = 170, S - 60
-    grey = (120, 120, 120)
+    grey = ps.get("grey", (120, 120, 120))
     def make(w, k):
-        return _row_texts(w, k, INTER, VAZIR, ink, grey, ink, w_en="Bold", w_ar="Bold")
+        return _row_texts(w, k, INTER, VAZIR, ink, grey, ps.get("ar", ink), w_en="Bold", w_ar="Bold")
 
     k, two = _row_fit(words, make, xr - xl, rh * 0.72)
     for j, (yy, w) in enumerate(zip(ys, words)):
         if j:
-            d.line([(60, yy), (S - 60, yy)], fill=(190, 188, 182), width=2)
+            d.line([(60, yy), (S - 60, yy)], fill=ps.get("line", (190, 188, 182)), width=2)
         num = _t(INTER, f"{j + 1:02d}", min(56, rh * 0.42), red, "Black")
         _put(fr, num, 60, yy + rh / 2)
         (_two_lines if two else _side_by_side)(fr, *make(w, k), xl, xr, yy + rh / 2)
@@ -1077,7 +1145,8 @@ def _tail(d, x, y, col, right):
 def _draw_chat(page, pal, handle, n, of):
     """A messaging-app screen: the title as the chat name, each word asked in a bubble, the meaning answered."""
     dk, ac, ac2 = _tones(pal)
-    bg = _mix(dk, (255, 255, 255), 0.9)
+    ps = _OPT.get("set") or {}
+    bg = ps.get("page", _mix(dk, (255, 255, 255), 0.9))
     fr = Image.new("RGBA", (S, _high()), bg + (255,))
     d = ImageDraw.Draw(fr)
     for r in range(150, _high(), 70):  # wallpaper doodles
@@ -1095,14 +1164,15 @@ def _draw_chat(page, pal, handle, n, of):
     _put(fr, st, 152, 92)
     words = page["words"]
     me = ac if _lum(ac) > 0.35 else _mix(ac, (255, 255, 255), 0.6)
-    me_ink = _readable(me)
+    me_ink = ps.get("ink") or _readable(me)
+    ask = (240, 241, 245) if ps.get("paper") else (255, 255, 255)  # the questions' bubbles
     top, bot, gap, pad = 158, _high() - 92, 12, 18
 
     def bubbles(k):
         out = []
         for w in words:
-            e, i = _entry(w, k, INTER, (25, 25, 30), (110, 110, 120), en=48, ipa=27, w_en="SemiBold",
-                          wrap=S * 0.5)
+            e, i = _entry(w, k, INTER, ps.get("ink", (25, 25, 30)), ps.get("grey", (110, 110, 120)), en=48, ipa=27,
+                          w_en="SemiBold", wrap=S * 0.5)
             a = _unsaid(w, "ar", _t(VAZIR, w["ar"], 46 * k, me_ink, "Bold"))
             lw = max(_vis_w(e), _vis_w(i) if i is not None else 0) + 2 * pad + 10
             lh = _h(e) + (_h(i) + 6 if i is not None else 0) + 2 * pad
@@ -1129,8 +1199,8 @@ def _draw_chat(page, pal, handle, n, of):
     for j, b in enumerate(bs):
         e, i, a, lw, lh, rw, rh = b
         if not _hid(words[j], "en"):
-            _card(fr, 60, y, lw, lh, 24, (255, 255, 255), shadow=False)
-            _tail(d, 60, y, (255, 255, 255), False)
+            _card(fr, 60, y, lw, lh, 24, ask, shadow=False)
+            _tail(d, 60, y, ask, False)
             _stack(fr, [e] + ([i] if i is not None else []), 60 + pad + 4, y + pad, 6, "l")
         x, yr = S - 60 - rw, y + (lh * 0.5 if beside(b) else lh + 10)
         if _hid(words[j], "ar"):
@@ -1145,7 +1215,7 @@ def _draw_chat(page, pal, handle, n, of):
         for o in (0, 8):  # read ticks
             d.line([(tx + o, ty), (tx + o + 4, ty + 5), (tx + o + 12, ty - 6)], fill=tc, width=3)
         y += row_h(b)
-    _footer(fr, handle, n, of, _mix(dk, bg, 0.35), font=INTER)
+    _footer(fr, handle, n, of, ps.get("grey", _mix(dk, bg, 0.35)), font=INTER)
     return fr
 
 
@@ -1339,7 +1409,10 @@ def _multiply(fr, mark, x, y):
     base = np.array(fr.crop(box).convert("RGB"), np.float32)
     rgb = np.array(m.convert("RGB"), np.float32)
     a = np.array(m.split()[3], np.float32)[..., None] / 255
-    out = base * (1 - a) + base * rgb / 255 * a
+    ps = _OPT.get("set")  # a coloured page: the mark keeps its own colour (and the paper's grain)
+    if ps:
+        a = np.minimum(1, a * 1.2)
+    out = base * (1 - a) + (base / np.maximum(ps["page"], 1) * rgb if ps else base * rgb / 255) * a
     fr.paste(Image.fromarray(np.clip(out, 0, 255).astype(np.uint8)).convert("RGBA"), box[:2])
 
 
@@ -1394,8 +1467,14 @@ def _pen_circle(w, h, col=RED_PEN, width=5.0, seed=2):
     return _colored(m, col, 0.93), pad
 
 
+def _page_col(own):
+    """The page's colour: the full-page set's, or the design's own."""
+    return _OPT["set"]["page"] if _OPT.get("set") else own
+
+
 def _paper(col=(251, 249, 244), seed=4):
     rng = np.random.default_rng(seed)
+    col = _page_col(col)
     arr = np.full((_high(), S, 3), col, np.float32) + rng.normal(0, 1.6, (_high(), S, 1))
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).convert("RGBA")
 
@@ -1418,6 +1497,9 @@ def _marked_page(page, handle, n, of, look):
     background and the mark: mark(fr, word_image, x, y_top, j) draws on / behind the English word whose visible box
     starts at (x, y_top); behind=True = drawn before the text. The title's last word gets the same mark (or
     look["title_mark"])."""
+    ps = _OPT.get("set")
+    if ps:
+        look = dict(look, ink=ps["ink"], grey=ps["grey"], ar_ink=ps["ar"], rule=ps["line"])
     fr = look["bg"]()
     ink, grey, ar_ink = look["ink"], look["grey"], look.get("ar_ink", look["ink"])
     f_en, f_ar = look.get("f_en", INTER), look.get("f_ar", VAZIR)
@@ -1626,6 +1708,10 @@ def _set_colors(pal):
         return None
     dk, ac, ac2 = _tones(pal)
     white = (255, 255, 255)
+    ps = _OPT.get("set")
+    if ps:
+        return dict(dk=dk, ac=ac, ac2=ac2, deep=ps["ar"], tint=_mix(ps["page"], white, 0.6), marker=ac,
+                    tints=ps["marks"], inks=ps["inks"], pens=ps["marks"])
 
     def deep_on_white(c, need=4.0):
         for t in np.linspace(0, 1, 11):
@@ -1702,7 +1788,7 @@ def _swoosh(w, h, col, seed=1, width=None):
 def _draw_swoosh(page, pal, handle, n, of):
     """A brush-pen swoosh under every word, in the set's accent: the landing-page way to stress a word."""
     dk, ac, ac2 = _tones(pal)
-    col = _strong(dk, ac, ac2, (251, 249, 244), 2.2)
+    col = _strong(dk, ac, ac2, _page_col((251, 249, 244)), 2.2)
 
     def mark(fr, word, x, y, j):
         h = _h(word)
@@ -1753,6 +1839,7 @@ def _draw_tape(page, pal, handle, n, of):
     def mark(fr, word, x, y, j):
         mono, sc = _mono(pal), _set_colors(pal)
         col = (_mix(mono[0], (255, 255, 255), 0.3) if mono else
+               sc["pens"][j % 3 if j != 99 else 0] if _OPT.get("set") else
                _mix(sc["pens"][j % 3 if j != 99 else 0], (255, 255, 255), 0.45) if sc else
                _TAPES[j % len(_TAPES)] if j != 99 else _TAPES[0])
         tp = _tape(_vis_w(word) + 40, _h(word) + 14, col, seed=50 + j)
@@ -1777,7 +1864,8 @@ def _draw_soft(page, pal, handle, n, of):
         w_, h_ = _vis_w(word) + 28, _h(word) + 18
         fr.alpha_composite(_colored(_round_mask(w_, h_, min(16, h_ / 3)), col), (int(x - 14), int(y - 9)))
 
-    return _marked_page(page, handle, n, of, dict(bg=lambda: Image.new("RGBA", (S, _high()), (255, 255, 255, 255)),
+    return _marked_page(page, handle, n, of, dict(
+        bg=lambda: Image.new("RGBA", (S, _high()), _page_col((255, 255, 255)) + (255,)),
                                                   ink=_INK, grey=_GREY, mark=mark, behind=True,
                                                   rule=(238, 238, 242)))
 
@@ -1813,7 +1901,8 @@ def _draw_pencil(page, pal, handle, n, of):
         mono, sc = _mono(pal), _set_colors(pal)
         col = mono[0] if mono else sc["pens"][j % 3 if j != 99 else 0] if sc else cols[j % len(cols)] if j != 99 else cols[0]
         hc = _hatch(_vis_w(word) + 24, _h(word) * 0.72, col, seed=70 + j)
-        _multiply(fr, hc, x - 12, y + _h(word) * 0.4)
+        for _ in range(2 if _OPT.get("set") else 1):  # a light pencil on a coloured page: gone over twice
+            _multiply(fr, hc, x - 12, y + _h(word) * 0.4)
 
     return _marked_page(page, handle, n, of, dict(bg=_paper, ink=_INK, grey=_GREY, mark=mark, behind=True))
 
@@ -1865,14 +1954,17 @@ def _brush_stroke(w, h, col, seed=1):
 def _draw_brush(page, pal, handle, n, of):
     """Watercolour brush strokes on a clean light page, one deep colour per word, bold white type."""
     dk, ac, ac2 = _tones(pal)
-    fr = Image.new("RGBA", (S, _high()), (250, 250, 248, 255))
+    ps = _OPT.get("set") or {}
+    dk = ps.get("ink", dk)
+    soft = ps.get("grey", _mix(dk, (255, 255, 255), 0.35))
+    fr = Image.new("RGBA", (S, _high()), _page_col((250, 250, 248)) + (255,))
     y = 54
     if page.get("title"):
         t = _fit_one(lambda s_: _t(POPPINS_K, page["title"], s_, dk, "Black"), 80, S - 180)
         _put(fr, t, S / 2, y + _h(t) / 2, "c")
         y += _h(t) + 16
     if page.get("sub"):
-        st = _fit_one(lambda s_: _t(ALEXANDRIA, page["sub"], s_, _mix(dk, (255, 255, 255), 0.35), "SemiBold"), 36,
+        st = _fit_one(lambda s_: _t(ALEXANDRIA, page["sub"], s_, soft, "SemiBold"), 36,
                       S - 200)
         _put(fr, st, S / 2, y + _h(st) / 2, "c")
         y += _h(st) + 12
@@ -1894,17 +1986,20 @@ def _draw_brush(page, pal, handle, n, of):
     for j, w in enumerate(words):
         yy = top + j * (rh + gap)
         mono, sc = _mono(pal), _set_colors(pal)  # a set: its deep shades, so the white type stays readable
-        col = mono[1] if mono else sc["inks"][j % 3] if sc else _WATER[j % len(_WATER)]
+        col = mono[1] if mono else ps["strokes"][j % 3] if ps else sc["inks"][j % 3] if sc else _WATER[j % len(_WATER)]
         if not _hid(w, "mark"):
             fr.alpha_composite(_brush_stroke(x1 - x0, rh, col, seed=100 + j), (int(x0), int(yy)))
         (_two_lines if two else _side_by_side)(fr, *texts(w, k), xl, xr, yy + rh / 2)
-    _footer(fr, handle, n, of, _mix(dk, (255, 255, 255), 0.35), font=ALEXANDRIA)
+    _footer(fr, handle, n, of, soft, font=ALEXANDRIA)
     return fr
 
 
 # ---------------------------------------------------------------- page-icon designs (sky blue · line grey · ink)
 def _page_tones(pal):
     """(ink, sky, line grey, deep sky for small accents) from a set; the sky_page set gives the icon's own colours."""
+    ps = _OPT.get("set")
+    if ps:
+        return ps["ink"], ps["on_white"], ps["line"], ps["ar"]
     dk, ac, ac2 = _tones(pal)
     sky = ac if _lum(ac) > 0.3 else _mix(ac, (255, 255, 255), 0.45)
     line = ac2 if ac2 != ac else (183, 196, 204)
@@ -1943,7 +2038,9 @@ def _draw_document(page, pal, handle, n, of):
     """The words written on one big page, drawn like the page icon: sky outline, grey ruled lines between the rows,
     the curled sky band at the bottom with the handle on it."""
     ink, sky, line, deep = _page_tones(pal)
-    fr = Image.new("RGBA", (S, _high()), _mix(sky, (255, 255, 255), 0.88) + (255,))
+    ps = _OPT.get("set") or {}
+    grey, ar = ps.get("grey", (110, 116, 124)), ps.get("ar", ink)
+    fr = Image.new("RGBA", (S, _high()), _page_col(_mix(sky, (255, 255, 255), 0.88)) + (255,))
     pw, ph, px, py = 900, _high() - 90, 70, 34
     band = 0.11 * 990 / ph
     doc = _doc_shape(pw, ph, sky, band=band)
@@ -1956,7 +2053,7 @@ def _draw_document(page, pal, handle, n, of):
         _put(fr, t, px + pw / 2, y + _h(t) / 2, "c")
         y += _h(t) + 18
     if page.get("sub"):
-        st = _fit_one(lambda s_: _t(VAZIR, page["sub"], s_, (110, 116, 124), "Medium"), 34, pw - 140)
+        st = _fit_one(lambda s_: _t(VAZIR, page["sub"], s_, grey, "Medium"), 34, pw - 140)
         _put(fr, st, px + pw / 2, y + _h(st) / 2, "c")
         y += _h(st) + 10
     d = ImageDraw.Draw(fr)
@@ -1966,7 +2063,7 @@ def _draw_document(page, pal, handle, n, of):
     ys, rh = _rows(top0, band_top - 24, len(words), 0)
 
     def make(w, k):
-        return _row_texts(w, k, INTER, VAZIR, ink, (110, 116, 124), ink, en=60, ipa=30, ar=56)
+        return _row_texts(w, k, INTER, VAZIR, ink, grey, ar, en=60, ipa=30, ar=56)
 
     k, two = _row_fit(words, make, xr - xl, rh * 0.74)
     for j, (yy, w) in enumerate(zip(ys, words)):
@@ -1989,7 +2086,8 @@ def _draw_document(page, pal, handle, n, of):
 def _draw_skycards(page, pal, handle, n, of):
     """Light sky rows with a sky tab and the icon's grey lines as a quiet texture under the title."""
     ink, sky, line, deep = _page_tones(pal)
-    fr = Image.new("RGBA", (S, _high()), (255, 255, 255, 255))
+    ps = _OPT.get("set") or {}
+    fr = Image.new("RGBA", (S, _high()), _page_col((255, 255, 255)) + (255,))
     d = ImageDraw.Draw(fr)
     y = 64
     if page.get("title"):
@@ -2007,10 +2105,11 @@ def _draw_skycards(page, pal, handle, n, of):
     ys, rh = _rows(top0, _high() - 96, len(words), gap)
     rh = min(rh, 180 * _high() / S)
     top = (top0 + _high() - 96) / 2 - (rh * len(words) + gap * (len(words) - 1)) / 2
-    tint = _mix(sky, (255, 255, 255), 0.8)
+    tint = _mix(sky, (255, 255, 255), 0.8) if not ps or ps["paper"] else _mix(ps["page"], (255, 255, 255), 0.72)
     xl, xr = 60 + 50, S - 60 - 36
     def make(w, k):
-        return _row_texts(w, k, INTER, VAZIR, ink, (96, 104, 114), ink, en=60, ipa=30, ar=56)
+        return _row_texts(w, k, INTER, VAZIR, ink, ps.get("grey", (96, 104, 114)), ps.get("ar", ink), en=60, ipa=30,
+                          ar=56)
 
     k, two = _row_fit(words, make, xr - xl, rh * 0.76)
     for j, w in enumerate(words):
@@ -2018,7 +2117,7 @@ def _draw_skycards(page, pal, handle, n, of):
         fr.alpha_composite(_colored(_round_mask(S - 120, rh, 22), tint), (60, int(yy)))
         fr.alpha_composite(_colored(_round_mask(14, rh - 30, 7), sky), (60 + 18, int(yy + 15)))
         (_two_lines if two else _side_by_side)(fr, *make(w, k), xl, xr, yy + rh / 2)
-    _footer(fr, handle, n, of, (110, 116, 124), font=INTER)
+    _footer(fr, handle, n, of, ps.get("grey", (110, 116, 124)), font=INTER)
     return fr
 
 
@@ -2181,6 +2280,11 @@ def _word_mark(fr, hl, word, x, y, j, accent, L, behind):
         fr.alpha_composite(circ, (int(x - 17 - pad), int(y - 15 - pad)))
 
 
+def _poster_set(ps):
+    """What a full-page set changes in every poster: the quiet text and the marks of the Word highlight menu."""
+    return dict(sub_ink=ps["grey"], marker=ps["marks"][0], wash=ps["marks"][0]) if ps else {}
+
+
 def _draw_torn(page, pal, handle, n, of):
     """Torn blue paper at the top and bottom, light paper in between; every word centred with its meaning tight
     under it: the English in a strong serif, the Arabic big and red, each line on a soft glow; several meanings
@@ -2188,6 +2292,7 @@ def _draw_torn(page, pal, handle, n, of):
     blue = _page_tones(pal)[1] if pal in MONO_SETS else TORN
     sc = _set_colors(pal) if pal not in MONO_SETS else None
     red, glow = TORN_RED, GLOW
+    ps = _OPT.get("set") or {}
     if sc:  # paper in the set's base colour, meanings in its accent, glow a light accent
         blue, red, glow = sc["dk"], sc["deep"], sc["tint"]
 
@@ -2195,7 +2300,8 @@ def _draw_torn(page, pal, handle, n, of):
         rng = np.random.default_rng(3)
         yy, xx = np.mgrid[0:_high(), 0:S].astype(np.float32)
         v = np.clip(((xx - S / 2) / (S * 0.7)) ** 2 + ((yy - _high() / 2) / (_high() * 0.6)) ** 2, 0, 1)
-        base = np.array((245, 247, 249), np.float32) * (1 - 0.06 * v[..., None]) + rng.normal(0, 1.2, (_high(), S, 1))
+        base = np.array(_page_col((245, 247, 249)), np.float32) * (1 - 0.06 * v[..., None])
+        base = base + rng.normal(0, 1.2, (_high(), S, 1))
         fr = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGBA")
         top_h = 150 if has_t and has_s else 112 if has_t or has_s else 64
         bot_h = 78
@@ -2210,9 +2316,9 @@ def _draw_torn(page, pal, handle, n, of):
     white = (255, 255, 255)
     return _poster(page, handle, n, of, dict(
         bg=bg, t_font=LITERATA, t_weight="ExtraBold", t_col=white, s_col=white,
-        en=(LITERATA, "ExtraBold", (24, 22, 20), 80, glow), ar=(TAJAWAL, "Black", red, 82, glow,
+        en=(LITERATA, "ExtraBold", ps.get("ink", (24, 22, 20)), 80, glow), ar=(TAJAWAL, "Black", red, 82, glow,
                                                                _mix(blue, (0, 0, 0), 0.08)),
-        h_col=white, accent=_mix(blue, (0, 0, 0), 0.25), pen=red))
+        h_col=white, accent=_mix(blue, (0, 0, 0), 0.25), pen=red, **_poster_set(ps)))
 
 
 CLOUD_SKY = (222, 237, 250)   # the sky around the page
@@ -2247,6 +2353,10 @@ def _draw_clouds(page, pal, handle, n, of):
     word, glow, pen = CLOUD_RED, CLOUD_GLOW, (30, 110, 200)
     if sc:  # sky = a light shade of the base, words + bars = the set's accent (or base) that reads on white
         sky, word, glow, pen = _mix(sc["ac"], (255, 255, 255), 0.7), sc["deep"], sc["tint"], sc["dk"]
+    ps = _OPT.get("set") or {}
+    if ps:
+        sky = _mix(ps["on_white"], (255, 255, 255), 0.55) if ps["paper"] else ps["page"]
+        glow = _mix(ps["on_white"], (255, 255, 255), 0.45)
 
     def bg(has_t, has_s):
         fr = Image.new("RGBA", (S, _high()), (255, 255, 255, 255))
@@ -2263,12 +2373,13 @@ def _draw_clouds(page, pal, handle, n, of):
             fr.alpha_composite(band, (0, y0))
         return fr, top_h + 64, _high() - bot_h - 60, 28
 
-    ink = (18, 18, 20)
+    ink = ps.get("ink", (18, 18, 20))
     return _poster(page, handle, n, of, dict(
         bg=bg, t_font=POPPINS_B, t_weight="Bold", t_col=word, s_col=ink,
         en=(POPPINS_B, "Bold", word, 84, glow), ar=(TAJAWAL, "Black", ink, 80, None, word),
-        h_col=(70, 70, 78), h_font=POPPINS_B, handle_at="under", sub_ink=(110, 110, 118), accent=word,
-        pen=pen, wash=_mix(sky, (120, 180, 235), 0.45)))
+        h_col=ps.get("grey", (70, 70, 78)), h_font=POPPINS_B, handle_at="under", accent=word,
+        pen=pen, **{"sub_ink": (110, 110, 118), "wash": _mix(sky, (120, 180, 235), 0.45), **_poster_set(ps),
+           **({"wash": glow, "marker": glow} if ps else {})}))  # the coloured word needs a light mark
 
 
 # ---------------------------------------------------------------- Colour match designs: every word its own colour,
@@ -2344,7 +2455,8 @@ def _colour_match(page, pal, handle, n, of, kind):
     centred on its own colour mark, its Arabic meaning under it in a deep shade of the same colour."""
     sc = _set_colors(pal)
     if sc:  # a colour set: its strong colours (lightened for the marks), its deep colours for the Arabic
-        cols, inks = [_mix(c, (255, 255, 255), 0.45) for c in sc["pens"]], sc["inks"]
+        cols = sc["pens"] if _OPT.get("set") else [_mix(c, (255, 255, 255), 0.45) for c in sc["pens"]]
+        inks = sc["inks"]
     else:
         cols, inks = (_CM_PASTEL if kind == "pastel" else _CM_TINTS), _CM_INKS
     words = page["words"]
@@ -2373,16 +2485,19 @@ def _colour_match(page, pal, handle, n, of, kind):
             _multiply(fr, bl, x0 - 10 - pad, y0 - pad)
 
     def bg(has_t, has_s):
-        fr = _grain(Image.new("RGBA", (S, _high()), (252, 251, 248, 255)), 2.2)
+        fr = _grain(Image.new("RGBA", (S, _high()), _page_col((252, 251, 248)) + (255,)), 2.2)
         return fr, 110 + 60 * has_t + 40 * has_s, _high() - 100, 70
 
-    ink = (18, 18, 26)
+    ps = _OPT.get("set") or {}
+    ink = ps.get("ink", (18, 18, 26))
     gaps = {"pastel": (18, 74, 26, 11), "watercolour": (16, 74, 26, 12), "crayon": (16, 74, 24, 11),
             "tape": (18, 74, 26, 12), "inkwash": (18, 74, 30, 12)}[kind]
     return _poster(page, handle, n, of, dict(
         bg=bg, t_font=ALEXANDRIA, t_weight="Bold", t_col=ink, s_col=ink, en=(ALEXANDRIA, "Bold", ink, 82, None),
-        ar=(TAJAWAL, "Black", ink, 80, None, ink), h_col=(90, 90, 100), n_col=(110, 110, 120), accent=ink,
-        handle_at="under", mark=mark, ar_col=ar_col, gaps=gaps))
+        ar=(TAJAWAL, "Black", ink, 80, None, ink), h_col=ps.get("grey", (90, 90, 100)), n_col=ps.get("grey", (110, 110, 120)),
+        accent=ink,
+        handle_at="under", mark=mark, ar_col=ar_col, gaps=gaps,
+        **_poster_set(ps)))
 
 
 def _draw_cm_pastel(page, pal, handle, n, of):
@@ -2432,8 +2547,8 @@ def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0
     fn = _DRAW.get(style, _DRAW[DEFAULT_STYLE])
     with _LOCK:
         use_fonts(fonts, en_font, ar_font)
-        own = palette in (OWN, "", None) or palette not in DUOS
-        _OPT.update(recolour=not own and palette not in MONO_SETS,
+        own = palette in (OWN, "", None) or palette not in DUOS and palette not in PAGE_SETS
+        _OPT.update(recolour=not own and palette not in MONO_SETS, set=_set(palette) if palette in PAGE_SETS else None,
                     layout=layout if layout in dict((v, v) for _, v in LAYOUTS) else "side",
                     hl=hl if hl in dict((v, v) for _, v in WORD_HIGHLIGHTS) else "glow",
                     hide=hide, memo=memo, ink=ink, height=S if style in [v for _, v in MORE_STYLES] else int(height))
@@ -2442,6 +2557,7 @@ def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0
         finally:
             use_fonts(0)
             _OPT.clear()
+            trim_text(600)  # many posts in a row: the memory stays level
 
 
 # ---------------------------------------------------------------- a whole sheet -> posts
@@ -2485,3 +2601,10 @@ def make_posts(pgs, out_dir, style=DEFAULT_STYLE, palette="own", handle="", prog
         for p_ in paths:
             z.write(p_, os.path.basename(p_))
     return paths, zpath
+
+
+# ---------------------------------------------------------------- the 📱 app designs (they use the helpers above)
+from . import app_posts  # noqa: E402
+
+_DRAW.update(app_posts.DRAW)
+STYLES[:0] = app_posts.STYLES

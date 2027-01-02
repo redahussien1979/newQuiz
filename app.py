@@ -2337,8 +2337,11 @@ def posts_ui():
                                    info="For posts without a Title in the sheet · {n} = the post number")
                 sub = gr.Textbox(label="Post subtitle (optional)", placeholder="تعابير يومية", rtl=True)
             with gr.Row():
-                p_style = gr.Dropdown(word_posts.STYLES, value=word_posts.DEFAULT_STYLE, label="Design",
-                                      info="Highlighter = marker + red-pen loop · Brush strokes = watercolour · Swoosh = "
+                p_style = gr.Dropdown(word_posts.STYLES, value=word_posts.STYLES[0][1], label="Design",
+                                      info="📱 = like a top learning app: Word list = one clean list · Study cards = term | "
+                                           "meaning · Lesson = coloured buttons + progress bar · Translate = two panes · "
+                                           "Playlist · Dictionary · Daily words = calm, centred · Flashcards = coloured "
+                                           "cards — then Highlighter = marker + red-pen loop · Swoosh = "
                                            "brush-pen underline · Washi tape · Soft highlight = app-style tint · "
                                            "Pencil = coloured-pencil shading · Document = the words on one page "
                                            "(page-icon look) · Sky cards = light-blue rows (best with Sky page colours) · "
@@ -2347,16 +2350,16 @@ def posts_ui():
                                            "colour mark (pastel, watercolour, crayon, paper tape, ink wash), its Arabic in "
                                            "the same colour")
                 p_pal = gr.Dropdown(word_posts.palette_choices(), value="own", label="Colours",
-                                    info="Design's own colours = each design as designed · a colour set recolours the whole "
-                                         "design (marker, strokes, tape, paper, clouds, words, bars, glow)")
+                                    info="✨ = the whole picture in new colours: page, English, highlight and Arabic · "
+                                         "the others recolour the marks (marker, strokes, tape, torn paper, clouds)")
             with gr.Row():
                 p_font = gr.Dropdown(word_posts.FONT_CHOICES, value=0, label="Fonts",
                                      info="10 ready English + Arabic pairs (all included, free to use) — or each design's "
                                           "own fonts. The pronunciation (IPA) keeps its own font.")
                 p_lay = gr.Dropdown(word_posts.LAYOUTS, value="side", label="Arrangement",
                                     info="Side by side, or each word centred with its meaning under it. Long idioms switch "
-                                         "to stacked rows by themselves (bigger type). Torn paper / Clouds are always "
-                                         "stacked; Chat keeps its bubbles")
+                                         "to stacked rows by themselves (bigger type). Torn paper / Clouds / Daily words / "
+                                         "Flashcards are always stacked; Chat keeps its bubbles")
             en_menu, ar_menu = word_posts.font_menus()
             with gr.Row():
                 p_fen = gr.Dropdown(en_menu, value="", label="English font (any)",

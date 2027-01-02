@@ -511,12 +511,13 @@ def text_img(txt, size, color, weight="Black", shadow=True, max_w=None):
     color = to_rgb(color)
     size = fit_size(txt, size, weight, max_w)
     k = (_state["font"], txt, size, color, weight, shadow)
-    if k in _tcache:
-        return _tcache[k]
+    im = _tcache.get(k)
+    if im is not None:
+        return im
     txt2, runs = _fit_text(txt)
     if runs:
-        _tcache[k] = _mixed_img(txt2, runs, size, color, weight, shadow)
-        return _tcache[k]
+        im = _tcache[k] = _mixed_img(txt2, runs, size, color, weight, shadow)
+        return im
     t2, kw = _prep(txt2)
     f = get_font(size, weight, _state["font"])
     l, t_, r, b = _measure.textbbox((0, 0), t2, font=f, **kw)
@@ -529,6 +530,12 @@ def text_img(txt, size, color, weight="Black", shadow=True, max_w=None):
     ImageDraw.Draw(im).text((pad - l, pad - t_), t2, font=f, fill=color + (255,), **kw)
     _tcache[k] = im
     return im
+
+
+def trim_text(keep):
+    """Forget the oldest text images beyond `keep`."""
+    for k in list(_tcache)[:max(0, len(_tcache) - keep)]:
+        _tcache.pop(k, None)
 
 
 def _mixed_img(txt, runs, size, color, weight, shadow):

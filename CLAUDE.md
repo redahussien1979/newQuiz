@@ -132,7 +132,7 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
 - `engine/word_posts.py` — 📃 Word list → 🖼️ Image posts: the same Excel sheet (`word_import.read_words`, optional
   English meaning column = word key `def`: Definition / English meaning / التعريف) cut into posts (`pages`, 1-6 words,
   sheet Title / Subtitle as for the videos) and drawn as square 1080x1080 PNGs (`post`, `make_posts` -> PNGs + zip in
-  OUT_DIR/word_posts_*). Menu `STYLES` = the highlight designs on one shared page (`_marked_page` + a `mark` per look):
+  OUT_DIR/word_posts_*). Menu `STYLES` = the 📱 app designs + the highlight designs on one shared page (`_marked_page` + a `mark` per look):
   Highlighter (marker band, `_multiply`, red-pen loop on the title) / Brush strokes (`_brush_stroke`) / Swoosh /
   Washi tape / Soft highlight / Pencil + the page-icon designs Document / Sky cards + Swiss / Chat (`_doc_shape`,
   `_page_tones`); rows of Document / Sky cards / Swiss / Brush by `_row_fit` (side by side, or `_two_lines` =
@@ -166,6 +166,20 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   Colours: `post(palette="own")` (default, `palette_choices`) = every design exactly as designed; any `DUOS` set sets
   `_OPT["recolour"]` and `_set_colors(pal)` recolours the designs with fixed colours (highlighter marker + pen,
   brush inks, tape / pencil pens, soft tints, Torn paper band / Arabic / glow, Clouds sky / words / bars / glow).
+  `PAGE_SETS` (✨ in the menu, `p_…`) = full-page sets: page + English + Arabic + 3 marks + their deep inks, because the
+  `DUOS` only change the marks (the user: "almost the same"). `_set(name)` adds the quiet colours and sits in
+  `_OPT["set"]` while a post is drawn: every design reads it (`_page_col`, `_tones`, `_set_colors`, `_page_tones`,
+  `_poster_set`, `_marked_page`); marks keep their own colour on a coloured page (`_multiply`). Light / bright pages only;
+  every text at 4.5 : 1 or more, the pages clearly apart: check a new set on all the designs, both of these in numbers.
+  📱 App designs (`engine/app_posts.py`, first in the menu; registered in `_DRAW` / `STYLES` at the end of word_posts):
+  `app_list` / `app_cards` / `app_lesson` / `app_translate` / `app_playlist` / `app_dictionary` / `app_daily` /
+  `app_grid` = the words as the well-known learning apps show them (original drawings of common patterns, no logo or
+  mascot of anybody). Their own helpers: `Tx` = a line of text on its BASELINE (measured without being drawn), `Row` = a
+  word at size k (English on up to 2 lines + IPA + meaning | Arabic), `Fit` = the biggest k at which every row fits: one
+  size per page; rows equally high, or as high as their text (`flex`) when that makes the type bigger; `two` = the Arabic
+  under the English (Stacked, or 1-3 words when bigger); `place` = where the rows stand. `_full` = a square page with
+  5-6 words: smaller head, the room goes to the words. Colours `_look` (`_readable`: every text >= 4.5 : 1 in every set).
+  Brush strokes (`brush`) is out of the menu: "useless and very bad"; it must look professional, like a top app.
   The user's taste: clean background, clear bold type, one realistic mark per word, not busy — never propose neon looks.
   Colour match designs (`cm_pastel` / `cm_watercolour` / `cm_crayon` / `cm_tape` / `cm_inkwash`, `_colour_match`) =
   `_poster` on warm grainy paper with a look-dict `mark(fr, cx, cy, w, h, j)` behind each English word (tilted
