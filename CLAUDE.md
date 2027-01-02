@@ -191,11 +191,17 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   sheet on top is shared, the look = the Pictures settings; right column `post_tabs` picture / `post_vid`). The user wants
   this page independent: its own ElevenLabs settings, music, volumes — never shared with the other pages.
   `engine/post_voices.py` = the voices: DATA_DIR/posts_voice/store.json + mp3s (settings, the account's voices with
-  free sample urls, per word — key = its text — takes / own voice / `say` / approved). `rows` = what the table shows,
+  free sample urls, per word — key = its text — takes / own voice / `SAY` (✏️: other words per part) / approved). `rows` = what the table shows,
   `make` / `make_all` (4 at once, "busy" 429 waits and retries; only missing clips are paid: a clip with the same text +
   voice in any take is reused), `approve` pins the take (later settings never touch it), `add_own` / `match_files` (own
   recordings by word in the name, number, else order — never over an approved word). Clips per part `en` / `def` / `ar`
-  ("The voice reads"), one clip `all` for an own recording. Eleven v3 gets no previous_text / next_text (refused).
+  ("The voice reads"), one clip `all` for an own recording. Eleven v3 gets no previous_text (refused).
+  NEVER send `next_text`: ElevenLabs then starts to say the next text at the end of the clip (0.01-0.08 s after ~1 s of
+  silence: the user's "cut sound"; 13 of 21 of his recordings, 0 of 149 without it). 🃏 Idiom cards still send it.
+  ▶ in the table = `post_video.heard` (the `load_clip` sound as a WAV in posts_voice/heard/, made once: another name for
+  `HEARD` when `load_clip` changes), played by Web Audio with the pause of the videos to the sample (`#pv-gap`, read by
+  `PV_JS`; every clip has LEAD + TAIL s of silence around its voice). `_current` = the take in use + the texts it has to
+  say (a take picked by hand may say other words: `of` = the sheet text it was made for).
   The table is drawn in the browser (`PV_JS` in `#pv-tab`, from the JSON in the hidden `#pv-data`, `_pv_state`): actions go
   back through `#pv-ops` (quick) / `#pv-make` (ElevenLabs) — both on `.change` (Gradio 6 does not send `.input` for a value
   set by script), each action has an id and is done once (Gradio 5 fires change twice: `_pv_done`); Gradio 6 only changes
@@ -212,7 +218,9 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   they keep their room), so the last frame IS the picture in every design; a `_Change` animates only what differs
   between two of them (wipe line by line, Arabic right to left / fade / rise for Chat). A new design must honour `_hid`
   for its marks (+ text not made by `_entry` / `_ar_img`); marks drawn before the word: `_MARK_FIRST` / `_HL_FIRST`.
-  `_schedule` = the clock of a page from the clips themselves (silence trimmed, equal loudness: `load_clip`): the page is
+  `load_clip` = every clip from LEAD s before its first to TAIL s after its last sound, `_extra` (the beginning of a next
+  text at the end of older clips) left out, equal loudness, the word times ending with the voice.
+  `_schedule` = the clock of a page from these clips (`inner` = the pause word → meaning, default `GAP`): the page is
   fully there `BEFORE` s before its voice and stays its voice + `stay` (1.5) s; then `engine/page_moves.py` (`MOVES`:
   slide / turn / cover / zoom / wipe / fade / mix / cut, `blend(kind, a, b, p)`) — the move never covers a voice.
   Square = the picture; 4:5 / 9:16 = the same design laid out anew on the taller page (`word_posts.post(height=)`: `_high()`,

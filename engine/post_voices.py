@@ -5,8 +5,10 @@ Independent of every other page: its own ElevenLabs settings, its own clips, all
 over once from 🔑 ElevenLabs voice (English Texts) when this page has none yet.
 
 store.json = {"settings": {…}, "voices": [[id, name, kind, sample url]], "words": {key: record}}. A word's record:
-  voice   its own voice id ("" = the voice for all words)        say   what to read instead of the word ("" = the word)
-  takes   [take, …] newest last: {"sig": how it was made, "voice": name, "parts": {"en" / "def" / "ar": [text, file]}}
+  voice   its own voice id ("" = the voice for all words)
+  say, say_def, say_ar   what to read instead of the word / its meaning / its Arabic ("" = as in the sheet)
+  takes   [take, …] newest last: {"sig": how it was made, "voice": name, "parts": {"en" / "def" / "ar": [text, file]},
+          "of": {part: the sheet's own text it was made for}}
           or your own recording {"own": file name, "parts": {"all": ["", file]}}
   cur     the take shown when one was picked by hand (‹ ›) or approved, else None = the newest one made the way the
           settings say now
@@ -27,7 +29,9 @@ from .word_import import _sentence
 PARTS = [("The word", "en"), ("English meaning", "def"), ("Arabic meaning", "ar")]
 DEFAULTS = {"api_key": "", "voice": "", "ar_voice": "", "model": el.DEFAULTS["model"], "speed": 1.0, "stability": 0.5,
             "similarity": 0.75, "read": ["en", "def"]}
+SAY = {"en": "say", "def": "say_def", "ar": "say_ar"}  # ✏️ other words to read, for every part
 AUDIO = (".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".webm", ".mp4")
+HEARD = "heard"  # folder: every clip as the videos play it, for the table's ▶ (post_video.heard)
 WORKERS = 4    # voices made at the same time (a smaller plan answers "busy": those simply try again)
 KEEP = 8       # takes kept per word
 
@@ -167,15 +171,9 @@ def keys(words):
 
 
 def _texts(w, r, read):
-    """{part: what is read} of a word, for the parts ticked in "The voice reads"."""
-    out = {}
-    if "en" in read or not read:
-        out["en"] = (r.get("say") or "").strip() or _sentence(w["en"])
-    if "def" in read and w.get("def"):
-        out["def"] = _sentence(w["def"])
-    if "ar" in read and w.get("ar"):
-        out["ar"] = _sentence(w["ar"])
-    return out or {"en": _sentence(w["en"])}
+    """{part: what is read} of a word, for the parts ticked in "The voice reads" (r = {}: the sheet's own text)."""
+    parts = [p for _, p in PARTS if p in read and w.get(p)] or ["en"]
+    return {p: (r.get(SAY[p]) or "").strip() or _sentence(w[p]) for p in parts}
 
 
 def _sig(s, r):
@@ -199,38 +197,62 @@ def _same(sig, other, part=None):
     return (sig[1] or sig[0]) == (other[1] or other[0]) if part == "ar" else sig[0] == other[0]
 
 
-def _current(r, sig, texts):
-    """The index of the take a word uses now, or None: the one picked by hand / approved, else the newest one read the
-    way the settings say (it may still lack a part that was ticked later)."""
+def _current(w, r, s):
+    """(the index of the take a word uses now or None, {part: the text it has to say}). The take: the one picked by hand
+    / approved, else the newest one that says these texts the way the settings say (it may still lack a part that was
+    ticked later)."""
+    sig, texts = _sig(s, r), _texts(w, r, s["read"])
     c, takes = r.get("cur"), r["takes"]
-    if c is not None and c < len(takes):
-        return c
+    if c is not None and c < len(takes):  # it may say them in other words (✏️), as long as the sheet is the same
+        sheet, had, of = _texts(w, {}, s["read"]), takes[c]["parts"], takes[c].get("of") or {}
+        return c, {p: had[p][0] if p in had and sheet[p] in (had[p][0], of.get(p)) else t for p, t in texts.items()}
     return next((i for i in range(len(takes) - 1, -1, -1) if _same(takes[i].get("sig"), sig) and
-                 ("ar" not in texts or "ar" not in takes[i]["parts"] or _same(takes[i]["sig"], sig, "ar"))), None)
+                 ("ar" not in texts or "ar" not in takes[i]["parts"] or _same(takes[i]["sig"], sig, "ar")) and
+                 all(takes[i]["parts"].get(p, [t])[0] == t for p, t in texts.items())), None), texts
+
+
+def _how(r, s, take):
+    """The sig to read with: what a take still lacks is read the way the rest of it was (the Arabic: in its voice of
+    now)."""
+    sig, old = _sig(s, r), (take or {}).get("sig")
+    return [old[0], old[1] if "ar" in take["parts"] else sig[1], *old[2:]] if old else sig
+
+
+def _there(takes, sig, texts, where):
+    """{part: [text, file]} of the clips that are there already, in any of these takes that sounds the same: they are
+    not paid again."""
+    out = {}
+    for t in takes:
+        for p, x in t["parts"].items():
+            if p not in out and p != "all" and texts.get(p, x[0]) == x[0] and _same(t.get("sig"), sig, p) \
+                    and os.path.isfile(os.path.join(where, x[1])):
+                out[p] = x
+    return out
 
 
 def rows(words, data_dir):
     """What the table shows, one dict per word: key, state ("none" / "ready" / "ok"), files in the order they are
-    played, which take of how many, its voice, own recording or not, what is read, characters still to make."""
+    played, which take of how many, its voice, own recording or not, what is read (texts per part; reads = the line
+    under the word), characters still to make."""
     st = load(data_dir)
     s, where = st["settings"], folder(data_dir)
     names = {v[0]: v[1] for v in st["voices"]}
     out = []
     for w, k in zip(words, keys(words)):
         r = st["words"].get(k) or {"takes": []}
-        sig, texts = _sig(s, r), _texts(w, r, s["read"])
-        c = _current(r, sig, texts)
+        c, texts = _current(w, r, s)
         take = r["takes"][c] if c is not None else None
         done = bool(take) and _complete(take, texts, where)
         files = [os.path.join(where, take["parts"][p][1]) for p in (["all"] if take.get("own") else texts)] if done else []
-        have = take["parts"] if take and not take.get("own") else {}
+        have = {} if done else _there(([take] if take else []) + r["takes"][::-1], _how(r, s, take), texts, where)
         vid = r.get("voice") or s["voice"]
         out.append(dict(
             key=k, state=("ok" if r.get("ok") else "ready") if done else "none", files=files,
             take=(c + 1 if c is not None else 0), takes=len(r["takes"]), own=(take or {}).get("own") or "",
             voice=r.get("voice") or "", said=(take or {}).get("voice") if done else names.get(vid, vid),
-            say=r.get("say") or "", reads=" · ".join(t for p, t in texts.items() if p != "en" or r.get("say")), busy=k in _busy, error=_errors.get(k, ""),
-            chars=0 if done else sum(len(t) for p, t in texts.items() if have.get(p, [None])[0] != t)))
+            texts=texts, busy=k in _busy, error=_errors.get(k, ""),
+            reads=" · ".join(t for p, t in texts.items() if p != "en" or t != _sentence(w["en"])),
+            chars=0 if done else sum(len(t) for p, t in texts.items() if p not in have)))
     return out
 
 
@@ -242,8 +264,7 @@ def voices_of(words, data_dir):
     out = []
     for w, k in zip(words, keys(words)):
         r = st["words"].get(k) or {"takes": []}
-        texts = _texts(w, r, s["read"])
-        c = _current(r, _sig(s, r), texts)
+        c, texts = _current(w, r, s)
         take = r["takes"][c] if c is not None else None
         ok = bool(take) and _complete(take, texts, where)
         out.append({p: os.path.join(where, take["parts"][p][1]) for p in (["all"] if take.get("own") else texts)}
@@ -257,14 +278,13 @@ def stop():
     _stop.set()
 
 
-def _speak(text, s, voice, before, after):
+def _speak(text, s, voice, before):
     """One clip from ElevenLabs (sound, times of its letters); "busy" (too many at once for the plan) waits a moment
     and tries again."""
     wait = 0.8
     for n in range(8):
         try:
-            return el.synthesize(text, s["api_key"], voice, s["model"], s["speed"], s["stability"], s["similarity"],
-                                 before, after)
+            return el.synthesize(text, s["api_key"], voice, s["model"], s["speed"], s["stability"], s["similarity"], before)
         except RuntimeError as e:
             if "busy" not in str(e) or n == 7 or _stop.is_set():
                 raise
@@ -293,35 +313,31 @@ def make(w, key, data_dir, new=False):
         st = load(data_dir)
         s = st["settings"]
         r = st["words"].get(key) or {"takes": []}
-        sig, texts = _sig(s, r), _texts(w, r, s["read"])
-        c = _current(r, sig, texts)
+        c, texts = _current(w, r, s)
         take = r["takes"][c] if c is not None and not new else None
         where = folder(data_dir)
         if take and (take.get("own") or _complete(take, texts, where)):
             return
         if not s["api_key"]:
             raise RuntimeError("Add your ElevenLabs API key first (🔑 above the table).")
-        if take:  # the parts a take lacks are read the way the rest of it was (the Arabic: in its voice of now)
-            sig = [take["sig"][0], take["sig"][1] if "ar" in take["parts"] else sig[1], *take["sig"][2:]]
-        names = {v[0]: v[1] for v in st["voices"]}
+        sig = _how(r, s, take)
+        other = texts != _texts(w, r, s["read"])  # 🔄 on a take picked by hand that says it in other words than ✏️ now
+        names, of = {v[0]: v[1] for v in st["voices"]}, _texts(w, {}, s["read"])
         _busy.add(key)
         _errors.pop(key, None)
     try:
         use = dict(s, model=sig[2], speed=sig[3], stability=sig[4], similarity=sig[5])
-        parts = {}  # what is there already, in this take or in an earlier one that sounds the same, is not paid again
-        for t in ([take] if take else []) + ([] if new else r["takes"][::-1]):
-            for p, x in t["parts"].items():
-                if p not in parts and p != "all" and texts.get(p, x[0]) == x[0] and _same(t.get("sig"), sig, p) \
-                        and os.path.isfile(os.path.join(where, x[1])):
-                    parts[p] = x
+        parts = {} if new else _there(([take] if take else []) + r["takes"][::-1], sig, texts, where)
         os.makedirs(where, exist_ok=True)
         for p, text in texts.items():
             if p in parts:
                 continue
-            # read as part of a lesson, not as a label on its own (context: not spoken, not charged)
-            before, after = {"en": ("Here is the next one to learn.", texts.get("def")), "def": (texts.get("en"), None),
-                             "ar": (None, None)}[p] if not use["model"].startswith("eleven_v3") else (None, None)
-            audio, letters = _speak(text, use, (sig[1] or sig[0]) if p == "ar" else sig[0], before, after)
+            # read as part of a lesson, not as a label on its own (context: not spoken, not charged). Never say what comes
+            # AFTER it: ElevenLabs then begins to say it at the end of the clip (heard in 13 of 21 real recordings, in
+            # none of 149 without it)
+            before = {"en": "Here is the next one to learn.", "def": texts.get("en")}.get(p)
+            audio, letters = _speak(text, use, (sig[1] or sig[0]) if p == "ar" else sig[0],
+                                    None if use["model"].startswith("eleven_v3") else before)
             name = hashlib.sha1(f"{key}|{p}|{text}|{sig}|{time.time_ns()}".encode("utf-8")).hexdigest()[:16] + ".mp3"
             with open(os.path.join(where, name), "wb") as f:
                 f.write(audio)
@@ -331,11 +347,11 @@ def make(w, key, data_dir, new=False):
         def put(r, _):
             if take is not None and take in r["takes"]:
                 i = r["takes"].index(take)
-                r["takes"][i] = dict(take, parts=parts, sig=sig)
+                r["takes"][i] = dict(take, parts=parts, sig=sig, of={**(take.get("of") or {}), **of})
                 r["cur"], r["ok"] = (i if r.get("ok") else r.get("cur")), False  # something new to listen to
             else:
-                r["takes"].append({"sig": sig, "voice": names.get(sig[0], sig[0]), "parts": parts})
-                r["cur"], r["ok"] = None, False
+                r["takes"].append({"sig": sig, "voice": names.get(sig[0], sig[0]), "parts": parts, "of": of})
+                r["cur"], r["ok"] = (len(r["takes"]) - 1 if other else None), False
                 _prune(r, where)
         _update(data_dir, key, put)
     except Exception as e:
@@ -349,13 +365,15 @@ def _prune(r, where):
     while len(r["takes"]) > KEEP:
         old = r["takes"].pop(0)
         kept = {name for t in r["takes"] for _, name in t["parts"].values()}
-        for _, name in old["parts"].values():
-            try:
-                if name not in kept:
-                    os.remove(os.path.join(where, name))
-                    os.remove(os.path.join(where, os.path.splitext(name)[0] + ".json"))
-            except OSError:
-                pass
+        if r.get("cur"):
+            r["cur"] -= 1
+        for name in {name for _, name in old["parts"].values()} - kept:
+            stem = os.path.splitext(name)[0]
+            for x in (name, stem + ".json", os.path.join(HEARD, stem + ".wav")):
+                try:
+                    os.remove(os.path.join(where, x))
+                except OSError:
+                    pass
 
 
 def make_all(words, data_dir):
@@ -405,9 +423,13 @@ def set_voice(key, voice, data_dir):
     _errors.pop(key, None)
 
 
-def set_say(key, text, data_dir):
+def set_say(key, say, data_dir):
+    """✏️ : say = {part: what the voice reads instead of the sheet's text ("" = the sheet's text)}."""
     def fn(r, _):
-        r["say"] = " ".join(str(text or "").split())
+        for p, x in SAY.items():
+            if p in say:
+                t = " ".join(str(say[p] or "").split())
+                r[x] = t if t[-1:] in tuple(",;:-–—؟،؛]>") else _sentence(t)
         r["cur"], r["ok"] = None, False
     _update(data_dir, key, fn)
 
@@ -417,7 +439,7 @@ def step_take(w, key, by, data_dir):
     def fn(r, st):
         n = len(r["takes"])
         if n:
-            c = _current(r, _sig(st["settings"], r), _texts(w, r, st["settings"]["read"]))
+            c = _current(w, r, st["settings"])[0]
             r["cur"] = ((n - 1 if by < 0 else 0) if c is None else (c + by) % n)
             r["ok"] = False
     _update(data_dir, key, fn)
@@ -432,8 +454,7 @@ def approve(words, items, data_dir, ok=True):
         for w, k in zip(words, keys(words)):
             r = st["words"].get(k) if k in items else None
             if r:
-                texts = _texts(w, r, s["read"])
-                c = _current(r, _sig(s, r), texts)
+                c, texts = _current(w, r, s)
                 if c is not None and (not ok or _complete(r["takes"][c], texts, folder(data_dir))):
                     r["cur"], r["ok"] = c, bool(ok)
         _save(data_dir, st)
