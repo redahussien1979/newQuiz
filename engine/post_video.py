@@ -33,6 +33,7 @@ FPS = 30
 S = wp.S
 SIZES = [("Square 1080×1080", "square"), ("Portrait 1080×1350", "portrait"), ("Vertical 1080×1920", "vertical")]
 HEIGHTS = {"square": 1080, "portrait": 1350, "vertical": 1920}
+CLEAR = {1920: (170, 300)}  # px over / under the page that stay empty: a reel's own buttons and caption lie there
 MOTIONS = ACTIONS + [("Written in with the voice", "write"), ("Nothing: still picture + voice", "still")]
 MUSIC = ["None"] + [m for m in MOODS if m != "None"]
 MIN_LEN = 3.2  # s: Reels / Shorts refuse shorter videos
@@ -54,11 +55,16 @@ def _order(page, look):
             + (("glow", "ar") if style == "torn" else ("ar",))], first
 
 
-def _picture(page, look, n, of, hide=None, memo=None, ink=None):
+def _page(height):
+    """The height the words are laid out in, in a video `height` px high."""
+    return height - sum(CLEAR.get(height, (0, 0)))
+
+
+def _picture(page, look, n, of, height, hide=None, memo=None, ink=None):
     return np.asarray(wp.post(page, look.get("style"), look.get("palette"), look.get("handle"), n, of,
                               look.get("fonts", 0), look.get("layout", "side"), look.get("en_font", ""),
                               look.get("ar_font", ""), look.get("hl") or "glow", hide=hide, memo=memo,
-                              ink=ink))
+                              ink=ink, height=_page(height)))
 
 
 class _Change:
@@ -72,7 +78,7 @@ class _Change:
         self.empty = not rows.any()
         if self.empty:
             return
-        y0, y1 = int(rows.argmax()), S - int(rows[::-1].argmax())
+        y0, y1 = int(rows.argmax()), len(rows) - int(rows[::-1].argmax())
         x0, x1 = int(cols.argmax()), S - int(cols[::-1].argmax())
         self.box = (slice(y0, y1), slice(x0, x1))
         self.w, self.h = x1 - x0, y1 - y0
@@ -258,10 +264,10 @@ def _schedule(page, voices, first, gap, stay, t):
 
 # ---------------------------------------------------------------- the room over / under the picture
 def _pads(pic, height):
-    """(top, bottom) strips that carry the picture's own paper on to a taller format: its edge colours, softened
-    along the edge, with the same grain."""
-    room = height - S
-    if room <= 0:
+    """(top, bottom) strips that carry the picture's own paper on to the full height (CLEAR): its edge colours,
+    softened along the edge, with the same grain."""
+    top, bot = CLEAR.get(height, (0, 0))
+    if not top + bot:
         return b"", b""
     rng = np.random.default_rng(5)
 
@@ -273,8 +279,7 @@ def _pads(pic, height):
         grain = float((rows.astype(np.float32) - smooth[None]).std())
         out = np.repeat(smooth[None], h, axis=0) + rng.normal(0, min(9.0, grain), (h, S, 1))
         return np.clip(out + 0.5, 0, 255).astype(np.uint8)
-    top = room // 2
-    return strip(pic[:4], top), strip(pic[-4:], room - top)
+    return strip(pic[:4], top), strip(pic[-4:], bot)
 
 
 # ---------------------------------------------------------------- one video
@@ -284,7 +289,7 @@ class _Scene:
     (`close`): a video of 50 pages needs no more memory than one of 2."""
 
     def __init__(self, page, look, n, of, height, t0, come, voices, gap, stay, motion):
-        self.args, self.look, self.height, self.t0, self.come = (page, look, n, of), look, height, t0, come
+        self.args, self.look, self.height, self.t0, self.come = (page, look, n, of, height), look, height, t0, come
         self.motion, self.voice0 = motion, t0 + come + BEFORE
         order, first = _order(page, look)
         moves, self.reads, self.sound, self.voice1, self.t1 = _schedule(page, voices, first, gap, stay, self.voice0)

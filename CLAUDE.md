@@ -201,7 +201,11 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   `_schedule` = the clock of a page from the clips themselves (silence trimmed, equal loudness: `load_clip`): the page is
   fully there `BEFORE` s before its voice and stays its voice + `stay` (1.5) s; then `engine/page_moves.py` (`MOVES`:
   slide / turn / cover / zoom / wipe / fade / mix / cut, `blend(kind, a, b, p)`) — the move never covers a voice.
-  Square / 4:5 / 9:16: `_pads` carries the picture's own edge on. Still frames are sent again as the same bytes, pictures
+  Square = the picture; 4:5 / 9:16 = the same design laid out anew on the taller page (`word_posts.post(height=)`: `_high()`,
+  `_taller()` = the biggest type, `_widest_type` = longer lines when they leave room for bigger type), so six words fill
+  it (the user saw them small in the middle of a 9:16 page). `CLEAR` = the strips of a 9:16 page left empty for the
+  reel's buttons and caption (`_pads` carries the picture's own edge on). A new design must use `_high()` for its
+  height; the square must stay pixel-identical. Still frames are sent again as the same bytes, pictures
   are drawn in the background while FFmpeg encodes, several videos at once (`make`). Colours written as BT.709 (exactly
   the picture's). `post()` without `hide` / `ink` must stay pixel-identical.
 - English tabs (English Words incl. Words video, Texts, News): handle `@logolept AR EN` (`app.EN_HANDLE`, `style_tab(handle_default)`, their examples)

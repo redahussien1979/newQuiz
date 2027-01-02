@@ -49,9 +49,10 @@ class _Text:
     `p` its colour x a, `mine` where it is, `core` its letters without the IPA. box = (rows, columns) on the page."""
 
     def __init__(self, full, blank, pieces):
-        core = np.zeros((S, S), bool)
-        alpha = np.zeros((S, S), np.float32)
-        mine = np.zeros((S, S), bool)
+        high = len(full)
+        core = np.zeros((high, S), bool)
+        alpha = np.zeros((high, S), np.float32)
+        mine = np.zeros((high, S), bool)
         for a, sure, other, is_core in pieces:
             near = np.asarray(Image.fromarray(sure).convert("L").filter(ImageFilter.MaxFilter(5))) > 0
             near &= ~other
@@ -63,8 +64,8 @@ class _Text:
         y0, y1, x0, x1 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
         self.w, self.h = int(x1 - x0), int(y1 - y0)
         self.cx, self.cy = (x0 + x1) / 2, (y0 + y1) / 2
-        self.edge = int(min(x0, S - x1, y0, S - y1))
-        self.box = (slice(max(0, y0 - ROOM), min(S, y1 + ROOM)), slice(max(0, x0 - ROOM), min(S, x1 + ROOM)))
+        self.edge = int(min(x0, S - x1, y0, high - y1))
+        self.box = (slice(max(0, y0 - ROOM), min(high, y1 + ROOM)), slice(max(0, x0 - ROOM), min(S, x1 + ROOM)))
         self.cx -= self.box[1].start
         self.cy -= self.box[0].start
         self.mine, self.core = mine[self.box], core[self.box]
