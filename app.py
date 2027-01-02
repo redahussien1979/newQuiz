@@ -68,6 +68,7 @@ from engine import word_posts
 from engine import page_moves
 from engine import post_video
 from engine import post_voices as pvoice
+from engine import save_to
 from engine.list_designs import EX_STYLES, HIDE_STYLES, WAIT_STYLES, PALETTE_CHOICES, font_choices
 from engine.word_list import BOARD_CHOICES, CHALK_COLOR_CHOICES, HIGHLIGHTS, MARKS
 from engine.know_country import video as kc_video
@@ -217,7 +218,12 @@ One question per block, 3 or 4 options, a `*` after the correct one, optional `>
   listen · **Enter** approve and hear the next · **R** new take · **← →** earlier takes). Any word can have another
   voice, be read differently (✏️) or use your own MP3: drop files on a word, or many at once (named after the word, or
   numbered). An approved voice is kept, whatever you change later. This page has its own ElevenLabs settings, music
-  and volumes.
+  and volumes. **Read the audio** = once, every word twice or 3 times, or the whole page twice. **📂 Choose folder**
+  puts the finished videos straight into a folder of yours — nothing to unzip (a video already there is never written
+  over).
+- **🖼️ Image posts → My project:** write a name and press **💾 Save project**; later pick it and press **📂 Open
+  project**: the sheet, every setting of Pictures and Videos and the voices you picked come back (your ElevenLabs key
+  stays on this computer, never in a project).
 - **📊 Excel batch:** one item per row, one video per group (or in sheet order), lesson numbers count up.
 - **Word list page** (`type: list`): up to 6 words with their Arabic meanings on one page, read one after another
   with clips `w1_1`, `w1_2` … — the word being read lights up. Six designs in 📃 Word list: **Editorial**
@@ -799,6 +805,7 @@ footer {display: none !important;}
 .preview-col .row {gap: 8px !important;}
 .preview-col .tabitem {padding: 4px 0 0 0 !important;}
 .opt-row {align-items: center;}
+.pj-row {align-items: center !important;}
 .opt-row label {padding: 4px 6px !important; white-space: nowrap;}
 .compact-btn button, button.compact-btn {min-width: 0 !important;}
 button {user-select: none; -webkit-user-select: none;}
@@ -2319,12 +2326,18 @@ def wl_import_ui():
 
 
 def posts_ui():
-    """🖼️ Image posts sub-tab (English Words): its own sheet, then the pictures (the post designs) and the same pictures
-    as videos."""
+    """🖼️ Image posts sub-tab (English Words): its own projects and sheet, then the pictures (the post designs) and the
+    same pictures as videos."""
+    with gr.Row(elem_classes="pj-row"):
+        pj_name = gr.Dropdown(pj_names(), value=None, allow_custom_value=True, label="My project", scale=3,
+                              info="Write a name + 💾, or pick a saved one + 📂: the sheet and every setting come back")
+        pj_save = gr.Button("💾 Save project", min_width=130, scale=1)
+        pj_open = gr.Button("📂 Open project", min_width=130, scale=1)
     with gr.Row():
         sheet = gr.File(type="filepath", file_types=[".xlsx", ".xlsm", ".csv"], label="Words sheet (.xlsx or .csv)",
                         height=110, scale=2)
-        tab = gr.Dropdown([], label="Sheet (tab)", visible=False, scale=1,
+        # allow_custom_value: for a moment a new workbook still comes with the old one's tab — not an error
+        tab = gr.Dropdown([], label="Sheet (tab)", visible=False, scale=1, allow_custom_value=True,
                           info="The workbook's tabs — pick the one with the words.")
     with gr.Tabs():
         with gr.Tab("🖼️ Pictures"):
@@ -2382,7 +2395,8 @@ def posts_ui():
             p_zip = gr.DownloadButton("📦 Download all posts (.zip)", visible=False, variant="primary")
         with gr.Tab("🎬 Videos with my voice") as vid_tab:
             vid = post_videos_ui()
-    return dict(sheet=sheet, tab=tab, title=title, sub=sub, p_style=p_style, p_pal=p_pal, p_per=p_per,
+    return dict(pj_name=pj_name, pj_save=pj_save, pj_open=pj_open,
+                sheet=sheet, tab=tab, title=title, sub=sub, p_style=p_style, p_pal=p_pal, p_per=p_per,
                 p_font=p_font, p_lay=p_lay, p_fen=p_fen, p_far=p_far, p_hl=p_hl, p_handle=p_handle, p_prev=p_prev,
                 p_go=p_go, p_info=p_info, p_gal=p_gal, p_zip=p_zip, vid=dict(vid, tab=vid_tab))
 
@@ -2432,6 +2446,8 @@ def post_videos_ui():
         gap = gr.Slider(0, 3, value=0.6, step=0.1, label="Pause between words (s)",
                         info="On a page with several words")
     with gr.Row():
+        again = gr.Dropdown(post_video.REPEATS, value="1", label="Read the audio",
+                            info="Twice = the same voice again, with the pause between words in between")
         v_gain = gr.Slider(0, 2, value=1.0, step=0.05, label="Voice volume")
         sounds = gr.Checkbox(value=True, label="Soft sounds (a page moves, a word appears)")
     with gr.Row():
@@ -2439,6 +2455,10 @@ def post_videos_ui():
                             info="It goes down by itself while the voice speaks")
         m_gain = gr.Slider(0, 2, value=1.0, step=0.05, label="Music volume")
         m_file = gr.File(type="filepath", file_types=["audio"], label="Or your own music", height=90)
+    with gr.Row(elem_classes="pj-row"):
+        folder = gr.Textbox(label="Put the finished videos in this folder (optional)", placeholder=r"D:\My videos",
+                            scale=4, info="They land there by themselves, ready to upload — nothing to unzip")
+        pick = gr.Button("📂 Choose folder", min_width=150, scale=1)
     note = gr.Markdown()
     with gr.Row():
         prev = gr.Button("▶️ Try the first video", min_width=150)
@@ -2449,8 +2469,8 @@ def post_videos_ui():
                     visible=False, height=260)
     return dict(acc=acc, key=key, load_v=load_v, model=model, speed=speed, stab=stab, sim=sim, read=read, data=data,
                 ops=ops, slow=slow, size=size, per=per, motion=motion, change=change, stay=stay, gap=gap, v_gain=v_gain,
-                sounds=sounds, music=music, m_gain=m_gain, m_file=m_file, note=note, prev=prev, go=go, halt=halt,
-                zip=zipb, files=files)
+                sounds=sounds, music=music, m_gain=m_gain, m_file=m_file, again=again, folder=folder, pick=pick, note=note,
+                prev=prev, go=go, halt=halt, zip=zipb, files=files)
 
 
 def wire_wl_import(ui, pv, fields, items_box, audio_box):
@@ -2556,6 +2576,120 @@ def wire_wl_import(ui, pv, fields, items_box, audio_box):
                 **_progress_on(dep, pv["vid"]))
 
 
+PJ = "imageposts"  # 🖼️ Image posts: projects/imageposts_<name>.json + its sheet and music in media/imageposts_<name>/
+
+
+def _pj_clean(name):
+    """A project's name as it can stand in a file name (any language)."""
+    return re.sub(r'[\\/:*?"<>|\s\x00-\x1f]+', " ", str(name or "")).strip(" .")[:80].strip(" .")
+
+
+def _pj_path(name):
+    return os.path.join(PROJ_DIR, f"{PJ}_{name}.json")
+
+
+def pj_names():
+    """The saved projects, the newest first."""
+    try:
+        files = [f for f in os.listdir(PROJ_DIR) if f.startswith(PJ + "_") and f.endswith(".json")]
+        files.sort(key=lambda f: -os.path.getmtime(os.path.join(PROJ_DIR, f)))
+    except OSError:
+        return []
+    return [f[len(PJ) + 1:-5] for f in files]
+
+
+def wire_posts_project(ui, pv):
+    """💾 / 📂 of 🖼️ Image posts: the sheet, every setting of Pictures and of Videos with my voice, and the voices picked
+    there. Never the API key. (The voices themselves — takes, approvals — are kept by word, see post_voices.)"""
+    v = ui["vid"]
+    fields = dict(sheet=ui["sheet"], tab=ui["tab"], per=ui["p_per"], title=ui["title"], subtitle=ui["sub"],
+                  style=ui["p_style"], palette=ui["p_pal"], handle=ui["p_handle"], fonts=ui["p_font"], layout=ui["p_lay"],
+                  en_font=ui["p_fen"], ar_font=ui["p_far"], highlight=ui["p_hl"],
+                  model=v["model"], speed=v["speed"], stability=v["stab"], similarity=v["sim"], read=v["read"],
+                  size=v["size"], posts_per_video=v["per"], motion=v["motion"], change=v["change"], stay=v["stay"],
+                  gap=v["gap"], again=v["again"], voice_gain=v["v_gain"], sounds=v["sounds"], music=v["music"],
+                  music_gain=v["m_gain"], music_file=v["m_file"], folder=v["folder"])
+    first = {k: c.value for k, c in fields.items()}  # a setting an older project does not know: as on a fresh page
+    voice = ("model", "speed", "stability", "similarity", "read")
+
+    def keep(path, where):
+        """The project's own copy of a file (the sheet on the desktop may change or go)."""
+        if not path or not os.path.isfile(path):
+            return ""
+        os.makedirs(where, exist_ok=True)
+        dst = os.path.join(where, os.path.basename(path))
+        if not (os.path.exists(dst) and os.path.samefile(path, dst)):
+            shutil.copyfile(path, dst + ".part")
+            os.replace(dst + ".part", dst)
+        return dst
+
+    def save(name, *vals):
+        d = dict(zip(fields, vals))
+        name = _pj_clean(name) or _pj_clean(d["title"]) or \
+            _pj_clean(os.path.splitext(os.path.basename(d["sheet"] or ""))[0]) or "My posts"
+        there = os.path.isfile(_pj_path(name))
+        try:
+            for k in ("sheet", "music_file"):
+                d[k] = keep(d[k], os.path.join(MEDIA_DIR, f"{PJ}_{name}"))
+            s = pvoice.load(DATA_DIR)["settings"]
+            d.update(voice=s["voice"], ar_voice=s["ar_voice"])
+            with open(_pj_path(name) + ".part", "w", encoding="utf-8") as f:
+                json.dump({"template": PJ, PJ: d}, f, ensure_ascii=False, indent=2)
+            os.replace(_pj_path(name) + ".part", _pj_path(name))
+        except OSError as e:
+            gr.Warning(f"Could not save the project: {_msg(e)}")
+            return gr.update(), gr.update()
+        msg = f"💾 Project “{name}” {'updated' if there else 'saved'}"
+        gr.Info(msg, duration=5)
+        return gr.update(choices=pj_names(), value=name), msg
+
+    def load(name):
+        name = _pj_clean(name)
+        try:
+            if not name:
+                raise ValueError("Pick one of your saved projects first.")
+            if not os.path.isfile(_pj_path(name)):
+                raise ValueError(f"There is no saved project “{name}” — pick one from the list.")
+            with open(_pj_path(name), encoding="utf-8") as f:
+                d = {**first, **json.load(f)[PJ]}
+        except (OSError, ValueError, KeyError, TypeError) as e:  # a notice: a gr.Error would mark all 30 fields
+            gr.Warning(_msg(e) if not isinstance(e, (KeyError, TypeError, json.JSONDecodeError))
+                       else f"The project file of “{name}” is damaged and could not be opened.")
+            return [gr.update()] * (len(fields) + 2)
+        gone = []
+        for k, what in (("sheet", "words sheet"), ("music_file", "music file")):
+            had, d[k] = d[k], userdata.find_media(d[k], MEDIA_DIR)
+            if not d[k] or not os.path.isfile(d[k]):
+                d[k] = None
+                gone += [what] if had else []
+        pvoice.save_settings(DATA_DIR, voice=d.get("voice") or None, ar_voice=d.get("ar_voice"),
+                             **{k: d[k] for k in voice})
+        out = []
+        for k, c in fields.items():
+            x = d[k]
+            if k == "tab":
+                x = keep_tab(d["sheet"], x)
+            elif isinstance(c, gr.Dropdown) and not c.allow_custom_value and x not in [o[1] for o in c.choices]:
+                x = first[k]  # a design or font this version no longer has
+            out.append(x)
+        msg = f"📂 Project “{name}” is open" + (f" — ⚠️ its {' and '.join(gone)} could not be found" if gone else "")
+        (gr.Warning if gone else gr.Info)(msg, duration=5)
+        return [gr.update(choices=pj_names(), value=name), msg, *out]
+
+    info = pv["post_info"]
+    ui["pj_save"].click(save, [ui["pj_name"]] + list(fields.values()), [ui["pj_name"], info], show_progress="hidden")
+    ui["pj_open"].click(load, ui["pj_name"], [ui["pj_name"], info] + list(fields.values()), show_progress="hidden")
+
+
+def keep_tab(sheet, tab):
+    """fill_tabs, but the tab that is picked stays when the workbook has it (an opened project, a newer copy of the
+    same workbook)."""
+    up = fill_tabs(sheet)
+    if tab in up["choices"]:
+        up["value"] = tab
+    return up
+
+
 def wire_posts(ui, pv):
     """🖼️ Image posts: the sheet cut into posts of p_per words, previewed and saved as PNGs + a zip."""
     p_inputs = [ui["sheet"], ui["tab"], ui["p_per"], ui["title"], ui["sub"]]
@@ -2602,15 +2736,29 @@ def wire_posts(ui, pv):
         except Exception as e:
             return gr.update(), f"⚠️ {_msg(e)}"
 
-    ui["sheet"].change(fill_tabs, ui["sheet"], ui["tab"], show_progress="hidden")
+    # .upload, not .change: 📂 Open project sets the sheet and its tab itself
+    ui["sheet"].upload(keep_tab, [ui["sheet"], ui["tab"]], ui["tab"], show_progress="hidden")
+    ui["sheet"].clear(lambda: fill_tabs(None), None, ui["tab"], show_progress="hidden")
     gr.on(triggers=[c.change for c in p_inputs + p_look], fn=live, inputs=p_inputs + p_look,
           outputs=[pv["post_img"], pv["post_info"]], trigger_mode="always_last")
     wire_post_videos(ui["vid"], pv, p_inputs, p_look, post_pages)
+    wire_posts_project(ui, pv)
 
 
 _pv_sheets = {}                       # the words of the sheet on screen: a click must not read the Excel again
 _pv_clock, _pv_lock = [0], threading.Lock()
+_pv_made = {}                         # the videos made last in each browser tab: 📂 Choose folder puts them there
 _pv_done = {}                         # the actions already carried out (some Gradio versions send each one twice)
+
+
+def _pv_put(request, paths, folder):
+    """The finished videos into the chosen folder -> what to add to the message."""
+    _pv_made[_job_key(request)] = list(paths)
+    try:
+        n = save_to.put(paths, folder)
+    except ValueError as e:  # the videos themselves are fine, in outputs
+        return f" — ⚠️ {_msg(e)}"
+    return f" and put in `{save_to.clean(folder)}`" if n else ""
 
 
 def _pv_words(sheet, tab):
@@ -2804,7 +2952,7 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
 
     # ---------------------------------------------------------------- the videos
     opts = [ui["size"], ui["motion"], ui["change"], ui["stay"], ui["gap"], ui["music"], ui["m_file"], ui["m_gain"],
-            ui["v_gain"], ui["sounds"]]
+            ui["v_gain"], ui["sounds"], ui["again"]]
     out = [pv["post_vid"], pv["post_info"], ui["files"], ui["zip"], ui["prev"], ui["go"]]
 
     def start(request: gr.Request):
@@ -2816,9 +2964,9 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
     def make(first, request, vals, progress):
         _bind(request)
         on = (gr.update(interactive=True),) * 2
-        done, out_dir = {}, OUT_DIR
+        done, out_dir, folder = {}, OUT_DIR, vals[len(p_inputs + p_look) + 1]
         try:
-            sheet, tab, per, title, sub, style, pal, handle, font, lay, fen, far, hl, vper, *o = vals
+            sheet, tab, per, title, sub, style, pal, handle, font, lay, fen, far, hl, vper, _, *o = vals
             pgs, _ = post_pages(sheet, tab, per, title, sub)
             words = _pv_words(sheet, tab)
             rows, clips = pvoice.rows(words, DATA_DIR), pvoice.voices_of(words, DATA_DIR)
@@ -2834,8 +2982,9 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
                 raise ValueError("Approve the voices first: a video is made when all its words are approved.")
             look = dict(style=style, palette=pal, handle=handle, fonts=font, layout=lay, en_font=fen, ar_font=far, hl=hl)
             opt = dict(zip(("size", "motion", "change", "stay", "gap", "music", "music_file", "music_gain", "voice_gain",
-                            "sounds"), o))
+                            "sounds", "again"), o))
             if not first:
+                save_to.clean(folder)  # a folder that cannot be one: said now, not after the videos
                 out_dir = os.path.join(OUT_DIR, f"post_videos_{_stamp()}")
                 os.makedirs(out_dir, exist_ok=True)
             part = dict.fromkeys((k for k, _ in vids), 0.0)
@@ -2876,7 +3025,8 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
             if first:
                 yield paths[0], "▶️ The first video, as it will be made (not saved).", gr.update(), gr.update(), *on
                 return
-            yield (paths[0], f"✅ {total} video{'s' if total != 1 else ''} saved in `{_where(out_dir)}`",
+            yield (paths[0], f"✅ {total} video{'s' if total != 1 else ''} saved in `{_where(out_dir)}`"
+                   + _pv_put(request, paths, folder),
                    gr.update(value=paths, visible=True), _zip_update(paths, out_dir), *on)
         except Exception as e:
             stopped = isinstance(e, RenderStopped)
@@ -2884,7 +3034,8 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
                 gr.Warning(_msg(e))
             paths = [done[k] for k in sorted(done)]
             yield (gr.update(), ("⏹ Stopped" if stopped else f"⚠️ {_msg(e)}")
-                   + (f" — {len(paths)} finished, in `{_where(out_dir)}`" if paths and not first else ""),
+                   + (f" — {len(paths)} finished, in `{_where(out_dir)}`" + _pv_put(request, paths, folder)
+                      if paths and not first else ""),
                    gr.update(value=paths, visible=True) if paths and not first else gr.update(),
                    _zip_update(paths, out_dir) if paths and not first else gr.update(), *on)
         finally:
@@ -2898,8 +3049,36 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
 
     for btn, fn in ((ui["prev"], make_first), (ui["go"], make_videos)):
         dep = btn.click(start, None, [pv["post_tabs"], pv["post_info"], ui["prev"], ui["go"]], queue=False)
-        dep.success(fn, p_inputs + p_look + [ui["per"]] + opts, out, **_progress_on(dep, pv["post_vid"]))
+        dep.success(fn, p_inputs + p_look + [ui["per"], ui["folder"]] + opts, out, **_progress_on(dep, pv["post_vid"]))
     ui["halt"].click(stop_job, None, pv["post_info"], queue=False)
+
+    def into(folder, request):
+        """The folder is picked: the videos made last go there now, the next ones by themselves."""
+        paths = [p for p in _pv_made.get(_job_key(request), []) if os.path.isfile(p)]
+        try:
+            folder = save_to.clean(folder)
+            n = save_to.put(paths, folder)
+        except ValueError as e:
+            gr.Warning(_msg(e))
+            return gr.update(), gr.update()
+        if not folder:
+            return folder, ""
+        return folder, (f"📂 {n} video{'s' if n != 1 else ''} put in `{folder}`" if n else
+                        f"📂 Your next videos go to `{folder}`")
+
+    def choose(folder, request: gr.Request):
+        try:
+            got = save_to.choose(str(folder or "").strip().strip('"'))
+        except ValueError as e:
+            gr.Warning(_msg(e))
+            got = ""
+        return into(got, request) if got else (gr.update(), gr.update())
+
+    def typed(folder, request: gr.Request):
+        return into(folder, request)
+
+    ui["pick"].click(choose, ui["folder"], [ui["folder"], pv["post_info"]], show_progress="hidden", concurrency_limit=4)
+    ui["folder"].submit(typed, ui["folder"], [ui["folder"], pv["post_info"]], show_progress="hidden")
 
 
 # ------------------------------------------------------------------ English Words: 🎬 Words video
@@ -5372,7 +5551,7 @@ def build_ui():
                                         v_ccol = gr.Dropdown(CHALK_COLOR_CHOICES, value="pink",
                                                              label="Chalkboard: chalk colour")
                                 wl = wl_import_ui()
-                        with gr.Tab("🖼️ Image posts"):
+                        with gr.Tab("🖼️ Image posts") as posts_tab:
                             with gr.Column(elem_classes="pane"):
                                 posts = posts_ui()
                         with gr.Tab("🎬 Words video"):
@@ -5406,6 +5585,8 @@ def build_ui():
             wire_vc_batch(vxl, vc_pv, vc_fields)
             wire_wl_import(wl, vc_pv, vc_fields, v_items, v_audio)
             wire_posts(posts, vc_pv)
+            posts_tab.select(lambda: gr.update(choices=pj_names()), None, posts["pj_name"], show_progress="hidden",
+                             queue=False)  # projects saved since the app started
             # 🎬 Words video: its own project + preview; 🎨 Style & sound and 🔚 Ending are shared with English Words
             wire(wv["proj"], vc_pv["wv"], shared_fields(vc_st, vc_end) + wv_fields(wv))
             wire_words_video(wv, vc_pv["wv"], shared_fields(vc_st, vc_end) + wv_fields(wv))
@@ -5423,11 +5604,11 @@ def build_ui():
                 tab = str(evt.value)
                 on, wv_on, ic_on = "Image posts" in tab, "Words video" in tab, "Idiom cards" in tab
                 tp_on = "Torn pad" in tab
-                # Words video / Torn pad / Idiom cards save their own project (their own bar): the English Words bar
-                # above the sub-tabs is hidden there, so 💾 always saves the video you are looking at
-                own = wv_on or ic_on or tp_on
+                # Image posts / Words video / Torn pad / Idiom cards save their own project (their own bar): the English
+                # Words bar above the sub-tabs is hidden there, so 💾 always saves what you are looking at
+                own = on or wv_on or ic_on or tp_on
                 return (gr.update(visible=on), gr.update(visible=wv_on), gr.update(visible=ic_on),
-                        gr.update(visible=tp_on), gr.update(visible=not (on or own)), gr.update(visible=not own))
+                        gr.update(visible=tp_on), gr.update(visible=not own), gr.update(visible=not own))
             vc_tabs.select(right_side, None, [vc_pv["post_col"], vc_pv["wv_col"], vc_pv["ic_col"], vc_pv["tp_col"],
                                               vc_pv["video_col"], vc_proj["row"]], show_progress="hidden",
                            queue=False)

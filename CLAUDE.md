@@ -222,6 +222,15 @@ Gradio app (`app.py`) that renders 1080x1920 animated Shorts (YouTube Shorts / T
   height; the square must stay pixel-identical. Still frames are sent again as the same bytes, pictures
   are drawn in the background while FFmpeg encodes, several videos at once (`make`). Colours written as BT.709 (exactly
   the picture's). `post()` without `hide` / `ink` must stay pixel-identical.
+  "Read the audio" (`again` = `REPEATS`: 1 / 2 / 3 x every word, `page` = the page twice): `_turns` = the order in which
+  `_schedule` reads; each reading is its own `_read`, so every movement follows it again ("write" writes once).
+  📂 Choose folder (`engine/save_to.py`): `choose` = the computer's own folder window (Tk in a small program of its own;
+  no Tk = paste the path), `put` copies the videos + covers, never over another file ("name (2)"); `_pv_made` = the videos
+  of this browser tab, so a folder picked later gets them too.
+  Projects (`app.wire_posts_project`, `PJ`): own name menu + 💾 / 📂 on top of the page (the English Words bar is hidden
+  there): projects/imageposts_<name>.json with every field of both tabs + the voices picked (never the key), the sheet and
+  music copied into media/imageposts_<name>/. A new setting of this page: add its field to `fields` there. The sheet's tab
+  menu is filled by `.upload`, not `.change` (an opened project sets both itself: `.change` put the first tab back).
 - English tabs (English Words incl. Words video, Texts, News): handle `@logolept AR EN` (`app.EN_HANDLE`, `style_tab(handle_default)`, their examples)
 - `engine/templates/words_video.py` — template `wordsvideo`, English Words sub-tab 🎬 Words video (after 🖼️ Image
   posts; `app.words_video_ui` / `wire_words_video`, own project bar, shares 🎨 Style & sound + 🔚 Ending; its preview

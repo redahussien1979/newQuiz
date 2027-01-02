@@ -298,14 +298,14 @@ class Action:
 
     def _follow(self, pic, text, r, t):
         """Marker / colour: the part that has been read."""
-        key = r["key"]
-        if key not in self.paths:
-            self.paths[key] = _Path(text, self.page["words"][key[0]], key[1], r)
+        key, way = r["key"], (r["key"], r["s"])  # a text that is read twice has a path for each time
+        if way not in self.paths:
+            self.paths[way] = _Path(text, self.page["words"][key[0]], key[1], r)
             self.inks[key] = (np.array(_accent(text.col, text.bg), np.float32) if self.kind == "colour"
                               else _marker(text))
             if self.kind == "marker":
-                self.bands[key] = self._band(text, self.paths[key])
-        m = self.paths[key].mask(t) * smooth((r["e"] + TAIL - t) / TAIL)
+                self.bands[key] = self._band(text, self.paths[way])
+        m = self.paths[way].mask(t) * smooth((r["e"] + TAIL - t) / TAIL)
         if self.kind == "colour":
             m = (m * text.core)[..., None]
             self._lay(pic, text, text.a, text.p + (text.a[..., None] * self.inks[key] - text.p) * m)
