@@ -78,6 +78,28 @@ _OPT = {}   # other choices while a post is drawn: {"layout": "side" | "stack"}
 _LOCK = threading.RLock()  # one post at a time: _FONT / _OPT belong to the post being drawn (live preview + videos)
 
 
+def _high():
+    """The height of the page being drawn: S, or more for a tall video (post(height=)). The designs of the menu lay
+    their words out in it; MORE_STYLES are square only."""
+    return _OPT.get("height", S)
+
+
+def _taller(k):
+    """The biggest type allowed: a little bigger on a taller page (the width does not grow with it)."""
+    return k * (_high() / S) ** 0.5
+
+
+def _widest_type(fit, wrap, limit):
+    """Stacked pages: fit(wrap) -> (…, k) with the English meanings wrapped at `wrap` px. On a taller page longer lines
+    may leave room for bigger type: the best of a few widths up to `limit`. -> (*fit, the width it used)."""
+    best = (*fit(wrap), wrap)
+    for w in np.linspace(wrap, limit, 5)[1:] if _high() > S else ():
+        got = (*fit(w), w)
+        if got[3] > best[3] * 1.01:
+            best = got
+    return best
+
+
 def _hid(w, part):
     """🎬 Videos (post_video.py): is this part of word w still waiting to be said? Part = "en" (word + IPA), "mark"
     (the mark on the word), "def" (English meaning), "ar", "glow" (the tint behind the Arabic, Torn paper). Hidden
@@ -231,7 +253,8 @@ def _card(fr, x, y, w, h, r, col, shadow=True, alpha=1.0):
     fr.alpha_composite(_colored(m, col, alpha), (int(x), int(y)))
 
 
-def _footer(fr, handle, n, of, col, y=S - 46, font=POPPINS_B):
+def _footer(fr, handle, n, of, col, y=None, font=POPPINS_B):
+    y = _high() - 46 if y is None else y
     if handle:
         _put(fr, _t(font, handle, 30, col, "SemiBold"), 60, y)
     if of > 1:
@@ -331,7 +354,7 @@ def _entry_img(w, k, f_en, c_en, c_ipa, en=64, ipa=34, w_en="Bold", align="l", w
     if not w.get("def"):
         return (_pad_below(e, head_gap) if i is not None else e), i
     # readable on a phone (DEF_MIN), unless the page is crowded; always clearly smaller than the word itself
-    size = min(max(en * k * DEF_SIZE, DEF_MIN * min(1.0, k / 0.55)), en * k * 0.75)
+    size = min(max(en * k * DEF_SIZE, _taller(DEF_MIN) * min(1.0, k / 0.55)), en * k * 0.75)
     f_def = f_def or f_en  # a script word font gets a plain font for its meaning
     weight = "Regular" if f_def in _ONE_WEIGHT else "Medium"
     limit = wrap or DEF_WRAP * k
@@ -432,6 +455,8 @@ def _meanings(w, size, col, font, weight="Bold", bar=None, max_w=None, align="c"
 
 def _row_texts(w, k, f_en, f_ar, c_en, c_ipa, c_ar, en=64, ipa=34, ar=58, w_en="Bold", w_ar="Bold", align="l",
                wrap=None, f_def=None, head_gap=0):
+    if _high() > S and wrap is None:  # a taller page: one longer line leaves room for bigger type
+        wrap = max(DEF_WRAP * k, 640)
     e, i = _entry(w, k, f_en, c_en, c_ipa, en, ipa, w_en, align, wrap, f_def, head_gap)
     a = _ar_img(w, ar * k, c_ar, f_ar, w_ar)
     return e, i, a
@@ -483,6 +508,7 @@ def _row_fit(words, make, box_w, box_h, k_max=1.15):
     """(k, two_lines) for a page of rows: side by side (English left, Arabic right) when that keeps the type big,
     else two lines per row, so one long idiom or a few Arabic meanings do not shrink the whole page. The Stacked
     arrangement always takes two lines."""
+    k_max = _taller(k_max)
     k_side = _common(words, lambda w, k: _sbs_need(*make(w, k), box_w, box_h), k_max)
     k_two = _common(words, lambda w, k: _two_need(*make(w, k), box_w, box_h), k_max)
     if _OPT.get("layout") == "stack" or k_two > k_side * TWO_GAIN:
@@ -818,7 +844,7 @@ def _blob_bg(base, blobs, blur=110):
 
 def _grain(im, sigma=6, seed=11):
     arr = np.array(im.convert("RGB"), np.float32)
-    arr += np.random.default_rng(seed).normal(0, sigma, (S, S, 1))
+    arr += np.random.default_rng(seed).normal(0, sigma, arr.shape[:2] + (1,))
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).convert("RGBA")
 
 
@@ -953,7 +979,7 @@ def _draw_swiss(page, pal, handle, n, of):
     red = next((c for c in (ac2, ac) if _contrast(c, bg) >= 3), None)
     if red is None:  # a light set: its accent deepened towards navy (still the set's colour), else ink
         red = _page_tones(pal)[3] if pal in MONO_SETS else dk
-    fr = Image.new("RGBA", (S, S), bg + (255,))
+    fr = Image.new("RGBA", (S, _high()), bg + (255,))
     d = ImageDraw.Draw(fr)
     words = page["words"]
     _put(fr, _t(INTER, "VOCABULARY", 22, ink, "Bold"), 60, 66)
@@ -970,7 +996,7 @@ def _draw_swiss(page, pal, handle, n, of):
         y += _h(st) + 14
     d.rectangle([60, y + 8, S - 60, y + 14], fill=ink)
     top = y + 14
-    ys, rh = _rows(top, S - 100, len(words), 0)
+    ys, rh = _rows(top, _high() - 100, len(words), 0)
     xl, xr = 170, S - 60
     grey = (120, 120, 120)
     def make(w, k):
@@ -983,8 +1009,8 @@ def _draw_swiss(page, pal, handle, n, of):
         num = _t(INTER, f"{j + 1:02d}", min(56, rh * 0.42), red, "Black")
         _put(fr, num, 60, yy + rh / 2)
         (_two_lines if two else _side_by_side)(fr, *make(w, k), xl, xr, yy + rh / 2)
-    d.line([(60, S - 92), (S - 60, S - 92)], fill=ink, width=2)
-    _footer(fr, handle, n, of, ink, y=S - 60, font=INTER)
+    d.line([(60, _high() - 92), (S - 60, _high() - 92)], fill=ink, width=2)
+    _footer(fr, handle, n, of, ink, y=_high() - 60, font=INTER)
     return fr
 
 
@@ -1052,9 +1078,9 @@ def _draw_chat(page, pal, handle, n, of):
     """A messaging-app screen: the title as the chat name, each word asked in a bubble, the meaning answered."""
     dk, ac, ac2 = _tones(pal)
     bg = _mix(dk, (255, 255, 255), 0.9)
-    fr = Image.new("RGBA", (S, S), bg + (255,))
+    fr = Image.new("RGBA", (S, _high()), bg + (255,))
     d = ImageDraw.Draw(fr)
-    for r in range(150, S, 70):  # wallpaper doodles
+    for r in range(150, _high(), 70):  # wallpaper doodles
         for c in range((r // 70) % 2 * 35, S, 70):
             d.ellipse([c - 4, r - 4, c + 4, r + 4], outline=_mix(dk, bg, 0.82), width=2)
     d.rectangle([0, 0, S, 130], fill=dk)
@@ -1070,7 +1096,7 @@ def _draw_chat(page, pal, handle, n, of):
     words = page["words"]
     me = ac if _lum(ac) > 0.35 else _mix(ac, (255, 255, 255), 0.6)
     me_ink = _readable(me)
-    top, bot, gap, pad = 158, S - 92, 12, 18
+    top, bot, gap, pad = 158, _high() - 92, 12, 18
 
     def bubbles(k):
         out = []
@@ -1306,7 +1332,7 @@ def _smooth_noise(n, rng, scale, octaves=((24, 1.0), (7, 0.35))):
 def _multiply(fr, mark, x, y):
     """Lay a transparent mark on the frame like ink on paper (multiply): what is under it stays visible."""
     x, y = int(round(x)), int(round(y))
-    box = (max(0, x), max(0, y), min(S, x + mark.width), min(S, y + mark.height))
+    box = (max(0, x), max(0, y), min(S, x + mark.width), min(fr.height, y + mark.height))
     if box[2] <= box[0] or box[3] <= box[1]:
         return
     m = mark.crop((box[0] - x, box[1] - y, box[2] - x, box[3] - y))
@@ -1370,7 +1396,7 @@ def _pen_circle(w, h, col=RED_PEN, width=5.0, seed=2):
 
 def _paper(col=(251, 249, 244), seed=4):
     rng = np.random.default_rng(seed)
-    arr = np.full((S, S, 3), col, np.float32) + rng.normal(0, 1.6, (S, S, 1))
+    arr = np.full((_high(), S, 3), col, np.float32) + rng.normal(0, 1.6, (_high(), S, 1))
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).convert("RGBA")
 
 
@@ -1418,9 +1444,9 @@ def _marked_page(page, handle, n, of, look):
     words = page["words"]
     xl, xr = 140, S - 80
     top0 = y + 24
-    ys, rh = _rows(top0, S - 96, len(words), 0)
-    rh = min(rh, 190)
-    top = (top0 + S - 96) / 2 - rh * len(words) / 2
+    ys, rh = _rows(top0, _high() - 96, len(words), 0)
+    rh = min(rh, 190 * _high() / S)
+    top = (top0 + _high() - 96) / 2 - rh * len(words) / 2
 
     d = ImageDraw.Draw(fr)
     if _OPT.get("layout") == "stack":  # centred: the word, its IPA / English meaning, then the Arabic under it
@@ -1532,13 +1558,15 @@ _STACK_WRAP = 620  # a centred English meaning reads best in two balanced lines,
 
 
 def _stack_fit(words, look, top0):
-    """The Stacked arrangement measured: (groups, group heights, total height, k) for the room under top0."""
+    """The Stacked arrangement measured: (groups, group heights, total height, k, the width the English meanings wrap
+    at) for the room under top0."""
     ink, grey, ar_ink = look["ink"], look["grey"], look.get("ar_ink", look["ink"])
     f_en, f_ar = look.get("f_en", INTER), look.get("f_ar", VAZIR)
     under = look.get("under", 0)
+    air = 8 if _high() > S else 0  # a taller page: a little more room between the marked word and its meaning
 
-    def make_en(w, k):
-        e, i = _entry(w, k, f_en, ink, grey, 72, 32, "Bold", "c", _STACK_WRAP, None, under * k)
+    def make_en(w, k, wrap):
+        e, i = _entry(w, k, f_en, ink, grey, 72, 32, "Bold", "c", wrap, None, (under + air) * k)
         if under and i is None and not w.get("def"):  # a mark under a lone word needs its room too
             e = _pad_below(e, under * k)
         return [e, i]
@@ -1546,8 +1574,9 @@ def _stack_fit(words, look, top0):
     def make_ar(w, k):
         return _ar_img(w, 70 * k, ar_ink, f_ar, "Bold", max_w=(S - 220) * 0.94)
 
-    room0, room1 = top0 + 6, S - 104
-    return _fit_stack(words, make_en, make_ar, S - 220, room1 - room0, 10, 54, k_max=1.3)
+    room0, room1 = top0 + 6, _high() - 104
+    return _widest_type(lambda wrap: _fit_stack(words, lambda w, k: make_en(w, k, wrap), make_ar, S - 220, room1 - room0,
+                                                10, 54, k_max=_taller(1.3)), _STACK_WRAP, S - 220)
 
 
 def _stacked_rows(fr, d, page, words, look, handle, n, of, top0, fit=None):
@@ -1557,10 +1586,9 @@ def _stacked_rows(fr, d, page, words, look, handle, n, of, top0, fit=None):
     ink, grey = look["ink"], look["grey"]
     f_en = look.get("f_en", INTER)
     behind = look.get("behind", True)
-    wrap = _STACK_WRAP
     gap_in, gap_out = 10, 54
-    room0, room1 = top0 + 6, S - 104
-    groups, hs, total, k = fit or _stack_fit(words, look, top0)
+    room0, room1 = top0 + 6, _high() - 104
+    groups, hs, total, k, wrap = fit or _stack_fit(words, look, top0)
     y = room0 + (room1 - room0 - total) / 2
     for j, (w, g, gh) in enumerate(zip(words, groups, hs)):
         if j:  # a short rule half-way between the groups
@@ -1749,7 +1777,7 @@ def _draw_soft(page, pal, handle, n, of):
         w_, h_ = _vis_w(word) + 28, _h(word) + 18
         fr.alpha_composite(_colored(_round_mask(w_, h_, min(16, h_ / 3)), col), (int(x - 14), int(y - 9)))
 
-    return _marked_page(page, handle, n, of, dict(bg=lambda: Image.new("RGBA", (S, S), (255, 255, 255, 255)),
+    return _marked_page(page, handle, n, of, dict(bg=lambda: Image.new("RGBA", (S, _high()), (255, 255, 255, 255)),
                                                   ink=_INK, grey=_GREY, mark=mark, behind=True,
                                                   rule=(238, 238, 242)))
 
@@ -1837,7 +1865,7 @@ def _brush_stroke(w, h, col, seed=1):
 def _draw_brush(page, pal, handle, n, of):
     """Watercolour brush strokes on a clean light page, one deep colour per word, bold white type."""
     dk, ac, ac2 = _tones(pal)
-    fr = Image.new("RGBA", (S, S), (250, 250, 248, 255))
+    fr = Image.new("RGBA", (S, _high()), (250, 250, 248, 255))
     y = 54
     if page.get("title"):
         t = _fit_one(lambda s_: _t(POPPINS_K, page["title"], s_, dk, "Black"), 80, S - 180)
@@ -1851,9 +1879,9 @@ def _draw_brush(page, pal, handle, n, of):
     words = page["words"]
     top0 = y + 18
     gap = 16
-    ys, rh = _rows(top0, S - 92, len(words), gap)
-    rh = min(rh, 170)
-    top = (top0 + S - 92) / 2 - (rh * len(words) + gap * (len(words) - 1)) / 2
+    ys, rh = _rows(top0, _high() - 92, len(words), gap)
+    rh = min(rh, 170 * _high() / S)
+    top = (top0 + _high() - 92) / 2 - (rh * len(words) + gap * (len(words) - 1)) / 2
     x0, x1 = 40, S - 40
     xl, xr = x0 + 56, x1 - 120  # the dry end on the right needs more room
     white = (255, 255, 255)
@@ -1915,9 +1943,9 @@ def _draw_document(page, pal, handle, n, of):
     """The words written on one big page, drawn like the page icon: sky outline, grey ruled lines between the rows,
     the curled sky band at the bottom with the handle on it."""
     ink, sky, line, deep = _page_tones(pal)
-    fr = Image.new("RGBA", (S, S), _mix(sky, (255, 255, 255), 0.88) + (255,))
-    pw, ph, px, py = 900, 990, 70, 34
-    band = 0.11
+    fr = Image.new("RGBA", (S, _high()), _mix(sky, (255, 255, 255), 0.88) + (255,))
+    pw, ph, px, py = 900, _high() - 90, 70, 34
+    band = 0.11 * 990 / ph
     doc = _doc_shape(pw, ph, sky, band=band)
     _shadow(fr, doc.split()[3], px, py, blur=22, alpha=0.12, dy=10)
     fr.alpha_composite(doc, (px, py))
@@ -1961,7 +1989,7 @@ def _draw_document(page, pal, handle, n, of):
 def _draw_skycards(page, pal, handle, n, of):
     """Light sky rows with a sky tab and the icon's grey lines as a quiet texture under the title."""
     ink, sky, line, deep = _page_tones(pal)
-    fr = Image.new("RGBA", (S, S), (255, 255, 255, 255))
+    fr = Image.new("RGBA", (S, _high()), (255, 255, 255, 255))
     d = ImageDraw.Draw(fr)
     y = 64
     if page.get("title"):
@@ -1976,9 +2004,9 @@ def _draw_skycards(page, pal, handle, n, of):
     y += 3 * 22 + 10
     words = page["words"]
     top0, gap = y + 18, 16
-    ys, rh = _rows(top0, S - 96, len(words), gap)
-    rh = min(rh, 180)
-    top = (top0 + S - 96) / 2 - (rh * len(words) + gap * (len(words) - 1)) / 2
+    ys, rh = _rows(top0, _high() - 96, len(words), gap)
+    rh = min(rh, 180 * _high() / S)
+    top = (top0 + _high() - 96) / 2 - (rh * len(words) + gap * (len(words) - 1)) / 2
     tint = _mix(sky, (255, 255, 255), 0.8)
     xl, xr = 60 + 50, S - 60 - 36
     def make(w, k):
@@ -2058,9 +2086,9 @@ def _poster(page, handle, n, of, L):
     room_t, room = {"swoosh": (0, 22), "underline": (0, 18), "circle": (18, 18), "pill": (16, 16),
                     "box": (16, 16), "brush": (8, 8)}.get(hl, (0, 0))
 
-    def make_en(w, k):
+    def make_en(w, k, wrap):
         e, i = _entry(w, k, en_font, en_col, L.get("sub_ink", (96, 100, 108)), en=en_size, ipa=30,
-                      w_en=en_weight, align="c", wrap=640, head_gap=room * k)
+                      w_en=en_weight, align="c", wrap=wrap, head_gap=room * k)
         if room and i is None and not w.get("def"):
             e = _pad_below(e, room * k)
         if room_t:
@@ -2073,7 +2101,7 @@ def _poster(page, handle, n, of, L):
         line_w = _vis_w(word)
         if w.get("def") and w.get("ipa"):  # _entry put the IPA beside the word
             ipa_im = _ipa(w["ipa"], 30 * k, (0, 0, 0))
-            if _vis_w(word) + _vis_w(ipa_im) <= 640 * 1.1:
+            if _vis_w(word) + _vis_w(ipa_im) <= wrap * 1.1:
                 line_w += int(14 * k) + _vis_w(ipa_im)
         return word, S / 2 - line_w / 2, top
 
@@ -2084,8 +2112,9 @@ def _poster(page, handle, n, of, L):
     under = L.get("handle_at") == "under" and handle
     room1 -= 50 if under else 0
     gap_in, gap_out, px, py = L.get("gaps", (12, 58, 22, 9))  # px / py = the glow's padding around the letters
-    groups, hs, total, k = _fit_stack(words, make_en, make_ar, avail_w, room1 - room0 - 2 * py, gap_in, gap_out,
-                                      k_max=1.3)
+    groups, hs, total, k, wrap = _widest_type(
+        lambda wr: _fit_stack(words, lambda w, k: make_en(w, k, wr), make_ar, avail_w, room1 - room0 - 2 * py, gap_in,
+                              gap_out, k_max=_taller(1.3)), 640, avail_w * 0.94)
     y = room0 + (room1 - room0 - total) / 2
     for j, (w, g, gh) in enumerate(zip(words, groups, hs)):
         yy = y
@@ -2109,9 +2138,9 @@ def _poster(page, handle, n, of, L):
     if under:  # the handle centred under the words, like a signature
         _put(fr, _t(L.get("h_font", INTER), handle, 30, hc, "Bold"), S / 2, y - gap_out * k + 46, "c")
     elif handle:
-        _put(fr, _t(INTER, handle, 28, hc, "Bold"), 60, S - 36)
+        _put(fr, _t(INTER, handle, 28, hc, "Bold"), 60, _high() - 36)
     if of > 1:
-        _put(fr, _t(INTER, f"{n} / {of}", 28, L.get("n_col", hc), "Bold"), S - 60, S - 36, "r")
+        _put(fr, _t(INTER, f"{n} / {of}", 28, L.get("n_col", hc), "Bold"), S - 60, _high() - 36, "r")
     return fr
 
 
@@ -2164,19 +2193,19 @@ def _draw_torn(page, pal, handle, n, of):
 
     def bg(has_t, has_s):
         rng = np.random.default_rng(3)
-        yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
-        v = np.clip(((xx - S / 2) / (S * 0.7)) ** 2 + ((yy - S / 2) / (S * 0.6)) ** 2, 0, 1)
-        base = np.array((245, 247, 249), np.float32) * (1 - 0.06 * v[..., None]) + rng.normal(0, 1.2, (S, S, 1))
+        yy, xx = np.mgrid[0:_high(), 0:S].astype(np.float32)
+        v = np.clip(((xx - S / 2) / (S * 0.7)) ** 2 + ((yy - _high() / 2) / (_high() * 0.6)) ** 2, 0, 1)
+        base = np.array((245, 247, 249), np.float32) * (1 - 0.06 * v[..., None]) + rng.normal(0, 1.2, (_high(), S, 1))
         fr = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGBA")
         top_h = 150 if has_t and has_s else 112 if has_t or has_s else 64
         bot_h = 78
         top = _torn_band(top_h, blue, seed=11)
         bot = _torn_band(bot_h, blue, seed=12).transpose(Image.FLIP_TOP_BOTTOM)
-        for band, y0 in ((top, 0), (bot, S - bot.height)):
+        for band, y0 in ((top, 0), (bot, _high() - bot.height)):
             sh = _colored(band.split()[3].filter(ImageFilter.GaussianBlur(7)), (0, 0, 0), 0.3)
             fr.alpha_composite(sh, (0, y0 + (6 if y0 == 0 else -6)))
             fr.alpha_composite(band, (0, y0))
-        return fr, top_h + 50, S - bot_h - 50, 24
+        return fr, top_h + 50, _high() - bot_h - 50, 24
 
     white = (255, 255, 255)
     return _poster(page, handle, n, of, dict(
@@ -2220,19 +2249,19 @@ def _draw_clouds(page, pal, handle, n, of):
         sky, word, glow, pen = _mix(sc["ac"], (255, 255, 255), 0.7), sc["deep"], sc["tint"], sc["dk"]
 
     def bg(has_t, has_s):
-        fr = Image.new("RGBA", (S, S), (255, 255, 255, 255))
+        fr = Image.new("RGBA", (S, _high()), (255, 255, 255, 255))
         top_h = 150 if has_t and has_s else 118 if has_t or has_s else 70
         bot_h = 74
-        side = Image.new("L", (S, S), 0)  # a thin soft sky frame on the sides
-        ImageDraw.Draw(side).rectangle([0, 0, S, S], fill=255)
-        ImageDraw.Draw(side).rounded_rectangle([30, 0, S - 30, S], 40, fill=0)
+        side = Image.new("L", (S, _high()), 0)  # a thin soft sky frame on the sides
+        ImageDraw.Draw(side).rectangle([0, 0, S, _high()], fill=255)
+        ImageDraw.Draw(side).rounded_rectangle([30, 0, S - 30, _high()], 40, fill=0)
         fr.alpha_composite(_colored(side.filter(ImageFilter.GaussianBlur(14)), sky))
         for band, y0 in ((_cloud_band(top_h, sky, 21), 0), (_cloud_band(bot_h, sky, 22, down=False), None)):
-            y0 = 0 if y0 == 0 else S - band.height
+            y0 = 0 if y0 == 0 else _high() - band.height
             glow = _colored(band.split()[3].filter(ImageFilter.GaussianBlur(10)), _mix(sky, (0, 0, 0), 0.06), 0.5)
             fr.alpha_composite(glow, (0, y0))
             fr.alpha_composite(band, (0, y0))
-        return fr, top_h + 64, S - bot_h - 60, 28
+        return fr, top_h + 64, _high() - bot_h - 60, 28
 
     ink = (18, 18, 20)
     return _poster(page, handle, n, of, dict(
@@ -2344,8 +2373,8 @@ def _colour_match(page, pal, handle, n, of, kind):
             _multiply(fr, bl, x0 - 10 - pad, y0 - pad)
 
     def bg(has_t, has_s):
-        fr = _grain(Image.new("RGBA", (S, S), (252, 251, 248, 255)), 2.2)
-        return fr, 110 + 60 * has_t + 40 * has_s, S - 100, 70
+        fr = _grain(Image.new("RGBA", (S, _high()), (252, 251, 248, 255)), 2.2)
+        return fr, 110 + 60 * has_t + 40 * has_s, _high() - 100, 70
 
     ink = (18, 18, 26)
     gaps = {"pastel": (18, 74, 26, 11), "watercolour": (16, 74, 26, 12), "crayon": (16, 74, 24, 11),
@@ -2388,8 +2417,9 @@ _DRAW = {"cards": _draw_cards, "grid": _draw_grid, "table": _draw_table, "notebo
 
 
 def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0, layout="side",
-         en_font="", ar_font="", hl="glow", hide=None, memo=None, ink=None):
-    """One page of words as a square RGB image (fonts = a FONT_SETS number, 0 = the design's own; layout = "side" /
+         en_font="", ar_font="", hl="glow", hide=None, memo=None, ink=None, height=S):
+    """One page of words as a square RGB image (height = a taller one for the videos, laid out anew: the designs of the
+    menu only). (fonts = a FONT_SETS number, 0 = the design's own; layout = "side" /
     "stack" for the highlight designs; en_font / ar_font = any library font for that language, over `fonts`;
     hl = a WORD_HIGHLIGHTS key for the poster designs; hide = {(word index, part)} left out, see _hid;
     ink = {(word index, part): colour or None}, see _ink; memo = a dict kept between drawings of this very page, see _again)."""
@@ -2406,7 +2436,7 @@ def post(page, style=DEFAULT_STYLE, palette="own", handle="", n=1, of=1, fonts=0
         _OPT.update(recolour=not own and palette not in MONO_SETS,
                     layout=layout if layout in dict((v, v) for _, v in LAYOUTS) else "side",
                     hl=hl if hl in dict((v, v) for _, v in WORD_HIGHLIGHTS) else "glow",
-                    hide=hide, memo=memo, ink=ink)
+                    hide=hide, memo=memo, ink=ink, height=S if style in [v for _, v in MORE_STYLES] else int(height))
         try:
             return fn(pg, DEFAULT_PALETTE if own else palette, handle or "", n, of).convert("RGB")
         finally:
