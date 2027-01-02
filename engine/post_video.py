@@ -35,6 +35,7 @@ SIZES = [("Square 1080×1080", "square"), ("Portrait 1080×1350", "portrait"), (
 HEIGHTS = {"square": 1080, "portrait": 1350, "vertical": 1920}
 CLEAR = {1920: (170, 300)}  # px over / under the page that stay empty: a reel's own buttons and caption lie there
 MOTIONS = ACTIONS + [("Written in with the voice", "write"), ("Nothing: still picture + voice", "still")]
+REPEATS = [("Once", "1"), ("Every word twice", "2"), ("Every word 3 times", "3"), ("The whole page twice", "page")]
 MUSIC = ["None"] + [m for m in MOODS if m != "None"]
 MIN_LEN = 3.2  # s: Reels / Shorts refuse shorter videos
 BEFORE = 0.3   # s: a page is fully there before its voice starts
@@ -207,14 +208,23 @@ def _read(key, at, a, b, clip=None, times=None):
                 times=[(at + s, at + e) for s, e in times] if times else None)
 
 
-def _schedule(page, voices, first, gap, stay, t):
+def _turns(n, again):
+    """Which word is read when: [(word, is it its first time)]. again = REPEATS: every word n times in a row, or "page" =
+    the whole page, then once more from the top."""
+    if again == "page":
+        return [(j, k == 0) for k in range(2) for j in range(n)]
+    return [(j, k == 0) for j in range(n) for k in range(min(5, max(1, int(again or 1))))]
+
+
+def _schedule(page, voices, first, gap, stay, t, again="1"):
     """The clock of one page whose voice starts at t. voices[j] = {"en": clip, "def": clip, "ar": clip} (any may be
     missing: that text is shown, not read) or {"all": clip} = one recording of the word, whatever it says. A word
-    without any voice (▶️ Try before the voices are made) passes at a reading pace.
+    without any voice (▶️ Try before the voices are made) passes at a reading pace. again: see `_turns`.
     -> (moves of "write": [((word, part), start, length)], reads: [_read …], sound: [(start, clip)], end of the voice,
     end of the page = the end of its voice + stay)."""
     moves, reads, sound = [], [], []
-    for j, w in enumerate(page["words"]):
+    for j, new in _turns(len(page["words"]), again):
+        w = page["words"][j]
         v = {k: c for k, c in ((voices[j] if j < len(voices) else None) or {}).items() if c}
         said = {}
         if v.get("all"):
@@ -240,6 +250,9 @@ def _schedule(page, voices, first, gap, stay, t):
                     said[part] = _read((j, part), end + (GAP if said else 0), 0.0, 0.4 + 0.055 * len(w[part]))
                     end = said[part]["e"]
         reads += list(said.values())
+        if not new:  # read once more: the page already shows it
+            t = end + gap
+            continue
         # "write": what is read writes itself in with the voice; the rest comes in as the voice ends
         word = said.get("en")
         s, size = (word["s"], word["e"] - word["s"]) if word else (t, 0.5)
@@ -288,11 +301,12 @@ class _Scene:
     background (`open`, one page ahead) while the frames before them are already being encoded, and dropped after it
     (`close`): a video of 50 pages needs no more memory than one of 2."""
 
-    def __init__(self, page, look, n, of, height, t0, come, voices, gap, stay, motion):
+    def __init__(self, page, look, n, of, height, t0, come, voices, gap, stay, motion, again="1"):
         self.args, self.look, self.height, self.t0, self.come = (page, look, n, of, height), look, height, t0, come
         self.motion, self.voice0 = motion, t0 + come + BEFORE
         order, first = _order(page, look)
-        moves, self.reads, self.sound, self.voice1, self.t1 = _schedule(page, voices, first, gap, stay, self.voice0)
+        moves, self.reads, self.sound, self.voice1, self.t1 = _schedule(page, voices, first, gap, stay, self.voice0,
+                                                                             again)
         when = {key: (s, d) for key, s, d in moves}
         self.order = order if motion == "write" else []
         self.when = [when[key] for key in self.order]
@@ -343,13 +357,13 @@ class _Scene:
         return ("t", t), draw
 
 
-def plan(posts, look, height=S, motion="pulse", gap=0.6, stay=1.5, change="slide"):
+def plan(posts, look, height=S, motion="pulse", gap=0.6, stay=1.5, change="slide", again="1"):
     """(the pages as scenes, the length of the video in seconds)."""
     scenes, t = [], 0.0
     for k, (page, voices, n, of) in enumerate(posts):
         come = page_moves.LENGTH[page_moves.pick(change, k)] if k else 0.0
         scenes.append(_Scene(page, look, n, of, height, t, come, voices, max(0.0, float(gap)), max(0.0, float(stay)),
-                             motion))
+                             motion, again))
         scenes[-1].move = page_moves.pick(change, k) if k else ""
         t = scenes[-1].t1
     scenes[-1].t1 = math.ceil(round(max(t, MIN_LEN) * FPS, 3)) / FPS  # picture and sound end together, on a whole frame
@@ -357,12 +371,13 @@ def plan(posts, look, height=S, motion="pulse", gap=0.6, stay=1.5, change="slide
 
 
 def make_video(posts, out_path, look, size="square", motion="pulse", gap=0.6, stay=1.5, change="slide", music="None",
-               music_file=None, music_gain=1.0, voice_gain=1.0, sounds=True, cover=True, progress=None):
+               music_file=None, music_gain=1.0, voice_gain=1.0, sounds=True, cover=True, progress=None, again="1"):
     """posts = [(page, voices, post number, how many posts)] -> out_path (MP4) and (cover) its cover picture.
     look = the picture's design: style, palette, handle, fonts, layout, en_font, ar_font, hl; motion = MOTIONS, change =
-    page_moves.MOVES, gap = s between two words of a page, stay = s a page stays after its voice. Returns the seconds."""
+    page_moves.MOVES, gap = s between two words of a page, stay = s a page stays after its voice, again = REPEATS.
+    Returns the seconds."""
     height = HEIGHTS.get(size, S)
-    scenes, dur = plan(posts, look, height, motion, gap, stay, change)
+    scenes, dur = plan(posts, look, height, motion, gap, stay, change, again)
     mx = Mixer(dur)
     for sc in scenes:
         for s, clip in sc.sound:
