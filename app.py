@@ -215,8 +215,10 @@ One question per block, 3 or 4 options, a `*` after the correct one, optional `>
   happens to the text being read (pulse, grow, spotlight, a marker or a colour that follows the voice, written in, or
   nothing). **From page to page** = slide, page turn … A page stays for its whole voice + the seconds you choose
   (1.5). Every word of the sheet is in one table: pick a voice, *Make voices*, then listen and approve (**Space**
-  listen · **Enter** approve and hear the next · **R** new take · **← →** earlier takes). Any word can have another
-  voice, be read differently (✏️) or use your own MP3: drop files on a word, or many at once (named after the word, or
+  listen · **Enter** approve and hear the next · **R** new take · **← →** earlier takes). ▶ plays a word exactly as
+  the video does; **Pause word → meaning** sets the silence between them, in both. ✏️ lets the voice read the word, its
+  English meaning or its Arabic in other words: only what you change is made (and charged) again. Any word can have
+  another voice or use your own MP3: drop files on a word, or many at once (named after the word, or
   numbered). An approved voice is kept, whatever you change later. This page has its own ElevenLabs settings, music
   and volumes. **Read the audio** = once, every word twice or 3 times, or the whole page twice. **📂 Choose folder**
   puts the finished videos straight into a folder of yours — nothing to unzip (a video already there is never written
@@ -872,8 +874,14 @@ button {user-select: none; -webkit-user-select: none;}
 #pv-tab .pv-w span {font-size: .9rem; opacity: .85; min-width: 0;}
 #pv-tab .pv-w small {display: block; font-size: .78rem; color: inherit; opacity: .68;}
 #pv-tab .pv-w small.pv-err {color: #dc2626; opacity: 1; white-space: normal;}
-#pv-tab .pv-say {width: 100%; height: 32px; padding: 0 9px; border: 2px solid #2563eb; border-radius: 7px; font: inherit;
-  background: var(--input-background-fill); color: inherit;}
+#pv-tab .pv-ed {display: grid; gap: 8px; padding: 6px 8px 8px 0;} #pv-tab .pv-ed p {margin: 0; font-size: .86rem; opacity: .8;}
+#pv-tab .pv-ed label {display: grid; grid-template-columns: 124px 1fr; gap: 10px; align-items: start; margin: 0;}
+#pv-tab .pv-ed label span {font-size: .88rem; font-weight: 600; padding-top: 8px;}
+#pv-tab .pv-say {width: 100%; min-height: 38px; padding: 7px 11px; border: 1px solid #94a3b8; border-radius: 8px; font: inherit;
+  font-size: 1rem; line-height: 1.4; resize: none; overflow: hidden; background: var(--input-background-fill); color: inherit;}
+#pv-tab .pv-say:focus {outline: 2px solid #2563eb; outline-offset: -1px; border-color: #2563eb;}
+#pv-tab .pv-eb {display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-left: 134px;}
+#pv-tab .pv-eb small {font-size: .8rem; opacity: .7;}
 #pv-tab .pv-b, .pv-pop .pv-b {display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;}
 #pv-tab .pv-b:hover, .pv-pop .pv-b:hover:not(:disabled) {background: color-mix(in srgb, currentColor 10%, transparent);}
 #pv-tab .pv-play {width: 36px; height: 36px; border-radius: 50%; background: #2563eb; color: #fff;}
@@ -1016,7 +1024,8 @@ PV_JS = """<script>
   window.__pv = true;
   const S = {d: null, v: 0, n: 0, pend: {}, acks: new Set(), cur: null, auto: null, play: null, next: true, pop: null,
              edit: null, note: '', id: Math.random().toString(36).slice(2) + '-'};
-  const A = new Audio(), ahead = {};
+  const A = new Audio(), sound = {};                  // A = the free samples; the table's clips play through X
+  let X = null;
   const I = (p, f) => '<svg viewBox="0 0 24 24" ' + (f ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"') + '>' + p + '</svg>';
   const IC = {play: I('<path d="M8 5.5v13l11-6.5z"/>', 1), stop: I('<rect x="7" y="6" width="3.6" height="12" rx="1"/>' +
@@ -1053,29 +1062,47 @@ PV_JS = """<script>
   }
 
   // ---------------------------------------------------------------- listening
-  function fetchAhead(k) {
-    const rs = S.d.rows, i = rs.findIndex(r => r.key === k);
-    for (const r of rs.slice(i, i + 4)) for (const u of r.urls) if (!ahead[u]) {
-      ahead[u] = new Audio(); ahead[u].preload = 'auto'; ahead[u].src = u;
-    }
+  const load = u => sound[u] || (sound[u] = fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status))
+    .then(b => X.decodeAudioData(b)).catch(e => { delete sound[u]; throw e; }));
+  function hush() {
+    A.pause();
+    ((S.play || {}).on || []).forEach(s => { s.onended = null; s.stop(); });
+    S.play = null;
   }
-  function quiet() { A.pause(); S.play = null; draw(); }
-  function say(urls, k) {
-    S.play = {k, urls, i: 0}; A.src = urls[0]; A.play().catch(() => {}); draw();
+  function quiet() { hush(); draw(); }
+  function pause() {                                  // "Pause word → meaning": from the last sound to the next first one
+    const e = document.querySelector('#pv-gap input'), v = parseFloat(e && e.value);
+    return v >= 0 ? v : S.d.gap;
   }
-  A.addEventListener('ended', () => {
-    const p = S.play;
-    if (!p) return;
-    if (++p.i < p.urls.length) setTimeout(() => { if (S.play === p) { A.src = p.urls[p.i]; A.play().catch(() => {}); } }, 140);
-    else { S.play = null; draw(); }
-  });
+  async function say(urls, k) {                       // the clips as the videos play them, the pause to the sample
+    const p = S.play = {k, on: []};
+    draw();
+    try {
+      X = X || new (window.AudioContext || window.webkitAudioContext)();
+      if (X.state !== 'running') await X.resume();
+      const bs = await Promise.all(urls.map(load));
+      if (S.play !== p) return;
+      let t = X.currentTime + 0.03;
+      for (const b of bs) {
+        const s = X.createBufferSource();
+        s.buffer = b; s.connect(X.destination); s.start(t); p.on.push(s);
+        t += b.duration - S.d.edge + pause();         // edge = the silence every clip has around its voice
+      }
+      p.on[p.on.length - 1].onended = () => { if (S.play === p) { S.play = null; draw(); } };
+      const rs = S.d.rows, i = rs.findIndex(r => r.key === k);
+      for (const r of rs.slice(i + 1, i + 4)) r.urls.forEach(u => load(u).catch(() => {}));
+    } catch (e) { if (S.play === p) { S.note = '⚠️ This voice could not be played (' + (e.message || e) + ').'; quiet(); } }
+  }
+  function sample(u) { S.play = {u}; A.src = u; A.play().catch(() => {}); draw(); }
+  A.addEventListener('ended', () => { if (S.play && S.play.u) { S.play = null; draw(); } });
   function listen(k, again) {
     const r = view(row(k));
     S.cur = k;
     if (S.play && S.play.k === k && !again) return quiet();
     if (r.busy) return;
-    if (r.state === 'none') { S.auto = k; A.pause(); S.play = null; return send({slow: 1, op: 'one', k}, {busy: true}); }
-    fetchAhead(k);
+    hush();
+    if (r.state === 'none') { S.auto = k; return send({slow: 1, op: 'one', k}, {busy: true}); }
+    S.note = '';
     say(r.urls, k);
   }
   function go(k) {
@@ -1094,7 +1121,7 @@ PV_JS = """<script>
     if (S.next && nx) { go(nx.key); listen(nx.key, true); } else if (S.play) quiet();
   }
   function step(k, by) { S.auto = k; send({op: 'take', k, by}); }
-  function fresh(k) { S.auto = k; A.pause(); S.play = null; send({slow: 1, op: 'new', k}, {busy: true}); }
+  function fresh(k) { S.auto = k; hush(); send({slow: 1, op: 'new', k}, {busy: true}); }
 
   // ---------------------------------------------------------------- own recordings
   async function upload(files, k) {
@@ -1142,7 +1169,7 @@ PV_JS = """<script>
     find.oninput = fill; fill();
     m.onclick = e => {
       const h = e.target.closest('.pv-hear'), v = e.target.closest('.pv-v');
-      if (h) { const on = S.play && S.play.u === h.dataset.u; quiet(); if (!on) { say([h.dataset.u], null); S.play.u = h.dataset.u; } return; }
+      if (h) { const on = S.play && S.play.u === h.dataset.u; quiet(); if (!on) sample(h.dataset.u); return; }
       if (!v) return;
       shut();
       if (kind === 'row') { S.auto = k; S.cur = k; send({slow: 1, op: 'voice', k, voice: v.dataset.v},
@@ -1167,12 +1194,37 @@ PV_JS = """<script>
   }, true);
 
   // ---------------------------------------------------------------- drawing
+  const NAMES = {en: 'The word', def: 'English meaning', ar: 'Arabic meaning'};
+  const partsOf = r => { const p = ['en', 'def', 'ar'].filter(p => S.d.read.includes(p) && r[p]); return p.length ? p : ['en']; };
+  const plain = x => x.trim().replace(/\\s+/g, ' ').replace(/\\.$/, '');
+  const saysNow = (r, p) => plain(r.texts[p] || r[p]) === plain(r[p]) ? r[p] : r.texts[p];
+  function editHtml(r, i) {                           // ✏️ : one line for every text the voice reads, as wide as the table
+    return '<td class="pv-i">' + (i + 1) + '</td><td colspan="6"><div class="pv-ed"><p>What the voice reads. The picture does ' +
+      'not change, and only what you change is made again.</p>' + partsOf(r).map(p => '<label><span>' + NAMES[p] +
+      '</span><textarea class="pv-say" rows="1" data-p="' + p + '"' + (p === 'ar' ? ' dir="rtl"' : '') + ' placeholder="' +
+      esc(r[p]) + '">' + esc(saysNow(r, p)) + '</textarea></label>').join('') + '<div class="pv-eb"><button class="pv-btn pv-go" ' +
+      'data-a="sayit">' + IC.mic + 'Read it this way</button><button class="pv-btn" data-a="plain">Back to the sheet\\'s text</button>' +
+      '<button class="pv-btn" data-a="edit">Cancel</button><small>Enter = read it · Esc = cancel</small></div></div></td>';
+  }
+  function sayIt(k) {
+    const r = row(k), say = {};
+    let other = false;
+    for (const f of tab().querySelectorAll('.pv-say')) {
+      const p = f.dataset.p, v = plain(f.value) || plain(r[p]);
+      say[p] = v === plain(r[p]) ? '' : f.value;      // '' = as in the sheet
+      if (v !== plain(saysNow(r, p))) other = true;
+    }
+    S.edit = null;
+    go(k);
+    if (!other) return;                               // nothing changed: the voice and its approval stay
+    hush(); S.auto = k;
+    send({slow: 1, op: 'say', k, say}, {busy: true});
+  }
+  const grow = f => { f.style.height = 'auto'; f.style.height = f.scrollHeight + 4 + 'px'; };
   function rowHtml(r, i) {
+    if (S.edit === r.key) return editHtml(r, i);
     const on = S.play && S.play.k === r.key, st = r.busy ? 'busy' : r.state;
-    const w = S.edit === r.key
-      ? '<input class="pv-say" value="' + esc(r.say || r.en) + '" placeholder="What the voice should read">' +
-        '<small>Enter = read it this way · the picture does not change · empty = the word itself</small>'
-      : '<div title="' + esc(r.ar) + '"><b>' + esc(r.en) + '</b><span dir="rtl">' + esc(r.ar) + '</span></div>' + (r.error ?
+    const w = '<div title="' + esc(r.ar) + '"><b>' + esc(r.en) + '</b><span dir="rtl">' + esc(r.ar) + '</span></div>' + (r.error ?
         '<small class="pv-err">⚠️ ' + esc(r.error) + '</small>' : (r.own || r.reads) ? '<small title="' + esc(r.reads) + '">' +
         esc(r.own ? 'Your recording: ' + r.own : r.reads) + '</small>' : '');
     return '<td class="pv-i">' + (i + 1) + '</td><td><button class="pv-b pv-play" data-a="play" title="Listen (Space)">' +
@@ -1182,7 +1234,7 @@ PV_JS = """<script>
       (r.takes > 1 ? '<button class="pv-b" data-a="prev" title="Another take (←)">‹</button><em>' + (r.take || '–') + '/' + r.takes +
         '</em><button class="pv-b" data-a="next" title="Another take (→)">›</button>' : '') + '</td><td class="pv-x">' +
       '<button class="pv-b" data-a="new" title="Read it again: a new take (R)">' + IC.again + '</button>' +
-      '<button class="pv-b" data-a="edit" title="Say it differently">' + IC.edit + '</button>' +
+      '<button class="pv-b" data-a="edit" title="Say it differently: the word, its meaning, its Arabic">' + IC.edit + '</button>' +
       '<button class="pv-b" data-a="file" title="Use my own recording">' + IC.clip + '</button></td>' +
       '<td><button class="pv-ok" data-a="ok">' + (st === 'ok' ? IC.ok + 'Approved' : st === 'busy' ? 'Reading…' :
         st === 'none' ? 'Make voice' : 'Approve') + '</button></td>';
@@ -1264,7 +1316,14 @@ PV_JS = """<script>
     else if (a === 'main' || a === 'ar') menu(el, a);
     else if (a === 'file') choose(k);
     else if (a === 'files') choose('');
-    else if (a === 'edit') { S.edit = S.edit === k ? null : k; draw(); const f = tab().querySelector('.pv-say'); if (f) { f.focus(); f.select(); } }
+    else if (a === 'edit') {
+      S.edit = S.edit === k ? null : k; draw();
+      const fs = [...tab().querySelectorAll('.pv-say')];
+      fs.forEach(grow);
+      if (fs[0]) fs[0].focus(); else go(k);
+    }
+    else if (a === 'sayit') sayIt(k);
+    else if (a === 'plain') tab().querySelectorAll('.pv-say').forEach(f => { f.value = row(k)[f.dataset.p]; grow(f); });
     else if (a === 'all') { S.d.making = 'starting'; send({slow: 1, op: 'all'}); }
     else if (a === 'halt') send({op: 'halt'});
     else if (a === 'okall') send({op: 'okall'});
@@ -1274,20 +1333,15 @@ PV_JS = """<script>
   function listenTo(t) {
     t.addEventListener('click', e => {
       const tr = e.target.closest('tbody tr'), b = e.target.closest('[data-a]'), k = tr ? S.d.rows[+tr.dataset.i].key : null;
-      if (tr && !e.target.closest('input')) { S.cur = k; draw(); if (!b || b.dataset.a !== 'edit') tr.focus({preventScroll: true}); }
+      if (tr && !e.target.closest('.pv-ed')) { S.cur = k; draw(); if (!b || b.dataset.a !== 'edit') tr.focus({preventScroll: true}); }
       if (b && !b.disabled) act(b.dataset.a, k, b);
     });
+    t.addEventListener('input', e => { if (e.target.matches('.pv-say')) grow(e.target); });
     t.addEventListener('keydown', e => {
-      const f = e.target.closest('.pv-say');
-      if (f) {
+      if (e.target.closest('.pv-ed')) {
         e.stopPropagation();
-        if (e.key === 'Escape') { S.edit = null; draw(); }
-        if (e.key === 'Enter') {
-          const k = S.edit, r = row(k), v = f.value.trim();
-          S.edit = null; S.auto = k;
-          send({slow: 1, op: 'say', k, text: v === r.en ? '' : v}, {busy: true});
-          go(k);
-        }
+        if (e.key === 'Escape') { const k = S.edit; S.edit = null; go(k); }
+        if (e.key === 'Enter' && e.target.matches('.pv-say')) { e.preventDefault(); sayIt(S.edit); }
         return;
       }
       if (e.target.tagName !== 'TR' || !S.cur || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2402,7 +2456,9 @@ def posts_ui():
 
 
 PV_HELP = ("**The pictures as videos**, in the design of 🖼️ Pictures: the text moves while your voice reads it. "
-           "**1** pick a voice and press *Make voices* · **2** listen and approve · **3** make the videos.")
+           "**1** pick a voice and press *Make voices* · **2** listen and approve · **3** make the videos. "
+           "▶ plays a word exactly as the video does, pause included; ✏️ lets the voice say the word, its meaning or its "
+           "Arabic in other words (the picture stays).")
 
 
 def post_videos_ui():
@@ -2426,6 +2482,8 @@ def post_videos_ui():
     with gr.Row(equal_height=True, elem_classes="opt-row"):
         gr.Markdown("**The voice reads**", elem_classes="pv-lab")
         read = gr.CheckboxGroup(pvoice.PARTS, value=s["read"], container=False, show_label=False, scale=6)
+        inner = gr.Slider(0, 3, value=post_video.GAP, step=0.1, label="Pause word → meaning (s)", elem_id="pv-gap", scale=4,
+                          min_width=230)
     gr.HTML('<div id="pv-tab"></div>')
     data = gr.HTML(elem_id="pv-data", elem_classes="nw-hide")
     ops = gr.Textbox(elem_id="pv-ops", elem_classes="nw-hide", show_label=False, container=False)
@@ -2467,7 +2525,7 @@ def post_videos_ui():
     zipb = gr.DownloadButton("📦 Download all (.zip)", visible=False, variant="primary")
     files = gr.File(label="Your videos — each one appears here as soon as it is ready", file_count="multiple",
                     visible=False, height=260)
-    return dict(acc=acc, key=key, load_v=load_v, model=model, speed=speed, stab=stab, sim=sim, read=read, data=data,
+    return dict(acc=acc, key=key, load_v=load_v, model=model, speed=speed, stab=stab, sim=sim, read=read, inner=inner, data=data,
                 ops=ops, slow=slow, size=size, per=per, motion=motion, change=change, stay=stay, gap=gap, v_gain=v_gain,
                 sounds=sounds, music=music, m_gain=m_gain, m_file=m_file, again=again, folder=folder, pick=pick, note=note,
                 prev=prev, go=go, halt=halt, zip=zipb, files=files)
@@ -2607,7 +2665,7 @@ def wire_posts_project(ui, pv):
                   en_font=ui["p_fen"], ar_font=ui["p_far"], highlight=ui["p_hl"],
                   model=v["model"], speed=v["speed"], stability=v["stab"], similarity=v["sim"], read=v["read"],
                   size=v["size"], posts_per_video=v["per"], motion=v["motion"], change=v["change"], stay=v["stay"],
-                  gap=v["gap"], again=v["again"], voice_gain=v["v_gain"], sounds=v["sounds"], music=v["music"],
+                  gap=v["gap"], inner=v["inner"], again=v["again"], voice_gain=v["v_gain"], sounds=v["sounds"], music=v["music"],
                   music_gain=v["m_gain"], music_file=v["m_file"], folder=v["folder"])
     first = {k: c.value for k, c in fields.items()}  # a setting an older project does not know: as on a fresh page
     voice = ("model", "speed", "stability", "similarity", "read")
@@ -2772,6 +2830,13 @@ def _pv_words(sheet, tab):
     return _pv_sheets[key][1]
 
 
+def _pv_heard(path):
+    try:
+        return post_video.heard(path)
+    except Exception:  # a recording that cannot be read: the table says so when it is played
+        return path
+
+
 def _pv_state(sheet, tab, per, acks=(), msg=""):
     """The table as the JSON that PV_JS draws, and its rows. Every answer is numbered before it reads the state, so the
     browser can tell the newest one."""
@@ -2783,15 +2848,17 @@ def _pv_state(sheet, tab, per, acks=(), msg=""):
         words, msg = [], f"⚠️ {_msg(e)}"
     rows, st = pvoice.rows(words, DATA_DIR), pvoice.load(DATA_DIR)
     per = max(1, int(per or 1))
-    # the clips are played from their files (Gradio serves the data folder: launch_kwargs)
+    # ▶ plays every clip as the videos do (post_video.heard), from its file (Gradio serves the data folder: launch_kwargs)
+    with ThreadPoolExecutor(4) as pool:
+        plays = dict(zip((f for r in rows for f in r["files"]), pool.map(_pv_heard, [f for r in rows for f in r["files"]])))
     url = lambda f: "/gradio_api/file=" + urllib.parse.quote(f.replace(os.sep, "/"), safe="/:")  # noqa: E731
     shown = [dict({k: x for k, x in r.items() if k != "files"}, en=w["en"], ar=w["ar"], post=i // per,
-                  urls=[url(f) for f in r["files"]]) for i, (w, r) in enumerate(zip(words, rows))]
+                  urls=[url(plays[f]) for f in r["files"]], **{"def": w.get("def") or ""}) for i, (w, r) in enumerate(zip(words, rows))]
     s = st["settings"]
     if not msg and not s["api_key"] and any(r["state"] == "none" for r in rows):
         msg = "Add your ElevenLabs API key above (🔑) — or drop your own recordings on the table."
     d = dict(v=v, acks=list(acks), rows=shown, voices=st["voices"], main=s["voice"], ar=s["ar_voice"], read=s["read"],
-             key=bool(s["api_key"]), msg=msg, making=pvoice.making(),
+             gap=post_video.GAP, edge=post_video.LEAD + post_video.TAIL, key=bool(s["api_key"]), msg=msg, making=pvoice.making(),
              sheet=hashlib.md5(f"{sheet}|{tab}".encode("utf-8")).hexdigest())
     return f'<div class="pv-d" data-v="{v}">{html.escape(json.dumps(d, ensure_ascii=False))}</div>', rows
 
@@ -2901,7 +2968,7 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
                     if kind == "voice":
                         pvoice.set_voice(k, str(o.get("voice") or "").strip(), DATA_DIR)
                     elif kind == "say":
-                        pvoice.set_say(k, o.get("text"), DATA_DIR)
+                        pvoice.set_say(k, o.get("say") or {}, DATA_DIR)
                     pvoice.make(w, k, DATA_DIR, new=kind == "new")
             except Exception as e:  # one word: its own row says what went wrong
                 msg = f"⚠️ {_msg(e)}" if kind == "all" or isinstance(e, KeyError) else ""
@@ -2952,7 +3019,7 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
 
     # ---------------------------------------------------------------- the videos
     opts = [ui["size"], ui["motion"], ui["change"], ui["stay"], ui["gap"], ui["music"], ui["m_file"], ui["m_gain"],
-            ui["v_gain"], ui["sounds"], ui["again"]]
+            ui["v_gain"], ui["sounds"], ui["again"], ui["inner"]]
     out = [pv["post_vid"], pv["post_info"], ui["files"], ui["zip"], ui["prev"], ui["go"]]
 
     def start(request: gr.Request):
@@ -2982,7 +3049,7 @@ def wire_post_videos(ui, pv, p_inputs, p_look, post_pages):
                 raise ValueError("Approve the voices first: a video is made when all its words are approved.")
             look = dict(style=style, palette=pal, handle=handle, fonts=font, layout=lay, en_font=fen, ar_font=far, hl=hl)
             opt = dict(zip(("size", "motion", "change", "stay", "gap", "music", "music_file", "music_gain", "voice_gain",
-                            "sounds", "again"), o))
+                            "sounds", "again", "inner"), o))
             if not first:
                 save_to.clean(folder)  # a folder that cannot be one: said now, not after the videos
                 out_dir = os.path.join(OUT_DIR, f"post_videos_{_stamp()}")
